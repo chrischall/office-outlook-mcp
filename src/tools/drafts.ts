@@ -14,6 +14,18 @@ import { workMeta } from './_hints.js';
 import { readBack, unverified } from './rules.js';
 import { messagePath, recipientList, TIMEOUT_SENTENCE, toRecipients, writeOrUnknown } from './writes.js';
 import { composeBody, htmlAliasParam, resolveFormat, writeFormatParam } from './_body.js';
+import {
+  attachAndVerify,
+  attachmentBinding,
+  attachmentPreview,
+  attachmentsParam,
+  listAttachments,
+  prepareAttachments,
+  releaseAll,
+  requireScopes,
+  type AttachedFile,
+  type AttachmentOptions,
+} from './_attach.js';
 
 type Recipient = { EmailAddress?: { Address?: string } };
 type Draft = {
@@ -100,18 +112,47 @@ async function readDraft(client: OutlookClient, id: string): Promise<Draft> {
  */
 const SEND_CHECK_TRIES = 8;
 
-export interface DraftToolOptions {
+export interface DraftToolOptions extends AttachmentOptions {
   /** Pause between checks that a sent draft has left Drafts (default 1500 ms). */
   sendCheckDelayMs?: number;
 }
 
+type Listed = Awaited<ReturnType<typeof listAttachments>>[number];
+
+/**
+ * The draft's attachments named in `wanted`, by attachment id or (without
+ * regard to case) by name. A name that matches several is refused, naming
+ * their ids; one that matches none is refused, listing what is there.
+ */
+function pickAttachments(current: Listed[], wanted: string[]): Listed[] {
+  const out: Listed[] = [];
+  const list = () => (current.length ? current.map((a) => `${a.Name} (${a.Id})`).join(', ') : '(none)');
+  for (const w of wanted) {
+    const byId = current.find((a) => a.Id === w);
+    const hits = byId ? [byId] : current.filter((a) => (a.Name ?? '').toLowerCase() === w.toLowerCase());
+    if (hits.length === 0) {
+      throw new McpToolError(`No attachment "${w}" on this draft.`, { hint: `Its attachments are: ${list()}.` });
+    }
+    if (hits.length > 1) {
+      throw new McpToolError(`"${w}" matches ${hits.length} attachments on this draft.`, {
+        hint: `Pass the attachment id instead: ${hits.map((a) => a.Id).join(', ')}.`,
+      });
+    }
+    if (!out.some((a) => a.Id === hits[0].Id)) out.push(hits[0]);
+  }
+  return out;
+}
+
+const attachmentView = (a: Listed) => ({ id: a.Id, name: a.Name, size: a.Size, type: a.ContentType });
+
 export function registerDraftTools(server: McpServer, client: OutlookClient, opts: DraftToolOptions = {}): void {
   const delayMs = opts.sendCheckDelayMs ?? 1500;
+  const attachOpts: AttachmentOptions = { ...(opts.env ? { env: opts.env } : {}), ...(opts.store !== undefined ? { store: opts.store } : {}) };
   server.registerTool(
     'outlook_update_draft',
     {
       description:
-        'Edit an unsent draft: its subject, body, and To, Cc or Bcc recipients. Only what you pass changes, and each field you pass replaces the current one: `body` replaces the WHOLE body (in a reply or forward draft that includes the quoted original), and `to: []` clears the To line. `format: "markdown"` writes the new body formatted. To add or drop a Cc without retyping the rest, use `addCc` / `removeCc` instead of `cc`: the existing Cc stays. Nothing is sent; send it with outlook_send_draft. Messages that are not drafts are refused. The confirmation shows the draft as it is now, because the replaced text cannot be recovered. The result is checked against the draft Outlook returns. ' +
+        'Edit an unsent draft: its subject, body, To, Cc or Bcc recipients, and its attachments. Only what you pass changes, and each field you pass replaces the current one: `body` replaces the WHOLE body (in a reply or forward draft that includes the quoted original), and `to: []` clears the To line. `format: "markdown"` writes the new body formatted. To add or drop a Cc without retyping the rest, use `addCc` / `removeCc` instead of `cc`: the existing Cc stays. `attachments` adds files (on the hosted connector, from outlook_upload_slots) and `removeAttachments` takes attachments off by id or name; the confirmation lists the draft\'s current attachments and each file to add or remove, and nothing is uploaded until it is confirmed. Nothing is sent; send it with outlook_send_draft. Messages that are not drafts are refused. The confirmation shows the draft as it is now, because the replaced text cannot be recovered. The result is checked against the draft Outlook returns. ' +
         TIMEOUT_SENTENCE +
         ' ' +
         CONFIRM_FLOW_SENTENCE,
@@ -130,10 +171,16 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         bcc: recipientList.describe('New Bcc recipients; replaces the list ([] clears it)'),
         addCc: recipientList.describe('Cc addresses to add, keeping the current Cc (not with `cc`)'),
         removeCc: recipientList.describe('Cc addresses to take off, keeping the rest (not with `cc`)'),
+        attachments: attachmentsParam,
+        removeAttachments: z
+          .array(z.string().min(1))
+          .max(50)
+          .optional()
+          .describe('Attachments to take off the draft, each by attachment id (from outlook_list_attachments) or by file name'),
         confirmToken: confirmTokenParam,
       }),
     },
-    async ({ id, subject, body, format, html, to, cc, bcc, addCc, removeCc, confirmToken }, ctx) => {
+    async ({ id, subject, body, format, html, to, cc, bcc, addCc, removeCc, attachments, removeAttachments, confirmToken }, ctx) => {
       if ((html !== undefined || format !== undefined) && body === undefined) {
         throw new McpToolError(`\`${format !== undefined ? 'format' : 'html'}\` only applies together with \`body\`.`, {
           hint: 'Pass the new `body` as well.',
@@ -153,12 +200,18 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         ...(cc !== undefined ? { CcRecipients: toRecipients(cc) } : {}),
         ...(bcc !== undefined ? { BccRecipients: toRecipients(bcc) } : {}),
       };
-      if (Object.keys(payload).length === 0 && !editsCc) {
+      const files = await prepareAttachments(attachments, attachOpts);
+      const removing = removeAttachments ?? [];
+      if (Object.keys(payload).length === 0 && !editsCc && files.length === 0 && removing.length === 0) {
         throw new McpToolError('Nothing to change on this draft.', {
-          hint: 'Pass at least one of subject, body, to, cc, addCc, removeCc or bcc.',
+          hint: 'Pass at least one of subject, body, to, cc, addCc, removeCc, bcc, attachments or removeAttachments.',
         });
       }
       const current = await readDraft(client, id);
+      const touchesFiles = files.length > 0 || removing.length > 0;
+      const existing = touchesFiles ? await listAttachments(client, id) : [];
+      const dropping = pickAttachments(existing, removing);
+      if (files.length) await requireScopes(client, ['Mail.ReadWrite'], 'attach files to a draft');
       let ccChange = '';
       if (editsCc) {
         const now = addresses(current.CcRecipients).filter(Boolean);
@@ -197,19 +250,39 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         ...(ccChange ? [ccChange] : []),
         ...(bcc !== undefined ? ['Bcc list'] : []),
       ];
+      const fileChanges = [
+        ...(dropping.length ? [`remove attachment${dropping.length === 1 ? '' : 's'} ${dropping.map((a) => a.Name).join(', ')}`] : []),
+        ...(files.length ? [`add ${files.length} attachment${files.length === 1 ? '' : 's'} (${files.map((f) => f.name).join(', ')})`] : []),
+      ];
+      const what = [...(fields.length ? [`replace its ${fields.join(', ')}`] : []), ...fileChanges].join('; ');
       const path = messagePath(id);
       const gate = await confirmWrite(ctx, {
         tool: 'outlook_update_draft',
         action: 'mail.draft_update',
-        message: `Review and confirm this draft edit. It will replace the draft's ${fields.join(', ')}; the current draft is shown below. Nothing is sent.`,
-        summary: `Edit draft "${current.Subject ?? id}": replace its ${fields.join(', ')}. Nothing is sent.`,
+        message: `Review and confirm this draft edit. It will ${what}; the current draft is shown below. Nothing is sent.`,
+        summary: `Edit draft "${current.Subject ?? id}": ${what}. Nothing is sent.`,
         account: undefined,
         target: id,
-        request: { method: 'PATCH', path, body: payload },
+        request: {
+          method: 'PATCH',
+          path,
+          body: touchesFiles
+            ? { ...payload, addAttachments: attachmentBinding(files), removeAttachmentIds: dropping.map((a) => a.Id) }
+            : payload,
+        },
         confirmToken,
-        preview: { current: { ...shown(current), Body: currentBody(current) } },
+        preview: {
+          current: { ...shown(current), Body: currentBody(current), ...(touchesFiles ? { Attachments: existing.map(attachmentView) } : {}) },
+          ...(files.length ? { addAttachments: attachmentPreview(files, `draft "${current.Subject ?? id}"`) } : {}),
+          ...(dropping.length ? { removeAttachments: dropping.map(attachmentView) } : {}),
+        },
       });
       if (gate) return gate;
+
+      // Only attachments change: no PATCH, the draft as read is what stays.
+      if (Object.keys(payload).length === 0) {
+        return minifiedResult({ ...shown(current), ...(await changeAttachments(id, dropping, files)) });
+      }
 
       const write = await writeOrUnknown(() => client.write<Draft | undefined>('PATCH', path, payload), 'Drafts');
       if (!write.ok) return write.result;
@@ -224,19 +297,72 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         after = read.value;
       }
       const stale = unchanged(payload, after);
+      const fileResult = touchesFiles ? await changeAttachments(id, dropping, files) : undefined;
+      const warnings = [
+        ...(stale.length ? [`Outlook accepted the edit but these did not change: ${stale.join(', ')}.`] : []),
+        ...(fileResult?.warning ? [fileResult.warning] : []),
+      ];
       return minifiedResult({
-        updated: stale.length === 0,
         ...shown(after),
-        ...(stale.length ? { warning: `Outlook accepted the edit but these did not change: ${stale.join(', ')}.` } : {}),
+        ...fileResult,
+        updated: stale.length === 0 && (fileResult?.updated ?? true),
+        ...(warnings.length ? { warning: warnings.join(' ') } : {}),
       });
     },
   );
+
+  /**
+   * Take attachments off draft `id`, then add files to it, stopping at the
+   * first failure. The draft is never sent here.
+   */
+  async function changeAttachments(
+    id: string,
+    dropping: Listed[],
+    files: Awaited<ReturnType<typeof prepareAttachments>>,
+  ): Promise<{
+    updated: boolean;
+    attachmentsRemoved?: ReturnType<typeof attachmentView>[];
+    attachmentsAdded?: AttachedFile[];
+    uploadsDeleted?: Awaited<ReturnType<typeof releaseAll>>;
+    warning?: string;
+  }> {
+    const removed: ReturnType<typeof attachmentView>[] = [];
+    for (const a of dropping) {
+      try {
+        await client.write('DELETE', `${messagePath(id)}/attachments/${encodeURIComponent(a.Id ?? '')}`);
+        removed.push(attachmentView(a));
+      } catch (e) {
+        return {
+          updated: false,
+          ...(removed.length ? { attachmentsRemoved: removed } : {}),
+          warning: `Removing ${a.Name} failed (${e instanceof Error ? e.message : String(e)}); no files were added. Check the draft before trying again.`,
+        };
+      }
+    }
+    if (files.length === 0) return { updated: true, attachmentsRemoved: removed };
+    const att = await attachAndVerify(client, id, files);
+    if (!att.ok) {
+      return {
+        updated: false,
+        ...(removed.length ? { attachmentsRemoved: removed } : {}),
+        attachmentsAdded: att.attached,
+        warning: `${att.warning} Check the draft's attachments with outlook_list_attachments before trying again.`,
+      };
+    }
+    const uploads = await releaseAll(files);
+    return {
+      updated: true,
+      ...(removed.length ? { attachmentsRemoved: removed } : {}),
+      attachmentsAdded: att.attached,
+      ...(uploads ? { uploadsDeleted: uploads } : {}),
+    };
+  }
 
   server.registerTool(
     'outlook_send_draft',
     {
       description:
-        'Send an existing draft as it stands: its subject, body, recipients and attachments go out unchanged. To change it first, use outlook_update_draft. Refuses a message that is not a draft, or a draft with no recipients. The confirmation shows exactly what will be sent and to whom. Once sent, Outlook files the copy in Sent Items under a new id. Outlook finishes a send in the background, so the result waits a few seconds for the draft to leave Drafts; if it has not, the result says to check Sent Items, never to resend. ' +
+        'Send an existing draft as it stands: its subject, body, recipients and attachments go out unchanged (the confirmation lists the attachments on it). To change it first, use outlook_update_draft. Refuses a message that is not a draft, or a draft with no recipients. The confirmation shows exactly what will be sent and to whom. Once sent, Outlook files the copy in Sent Items under a new id. Outlook finishes a send in the background, so the result waits a few seconds for the draft to leave Drafts; if it has not, the result says to check Sent Items, never to resend. ' +
         TIMEOUT_SENTENCE +
         ' ' +
         CONFIRM_FLOW_SENTENCE +
@@ -259,6 +385,8 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         });
       }
       const path = `${messagePath(id)}/send`;
+      // The files that go out with it, so the confirmation shows them too.
+      const files = (await listAttachments(client, id).catch(() => [])).map((a) => ({ name: a.Name, size: a.Size, type: a.ContentType }));
       const gate = await confirmWrite(ctx, {
         tool: 'outlook_send_draft',
         action: 'mail.send_draft',
@@ -268,7 +396,14 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         target: id,
         request: { method: 'POST', path },
         // The send carries no body: what goes out is the stored draft, so that is what is shown and bound.
-        willSend: { Subject: current.Subject, To: view.To, Cc: view.Cc, Bcc: view.Bcc, Body: currentBody(current) },
+        willSend: {
+          Subject: current.Subject,
+          To: view.To,
+          Cc: view.Cc,
+          Bcc: view.Bcc,
+          Body: currentBody(current),
+          ...(files.length ? { Attachments: files } : {}),
+        },
         confirmToken,
       });
       if (gate) return gate;

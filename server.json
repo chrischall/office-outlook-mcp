@@ -72,6 +72,12 @@
           "format": "string"
         },
         {
+          "name": "OUTLOOK_ATTACHMENT_ROOTS",
+          "description": "Folders a local install may attach files from, separated by ':' (';' on Windows); ~ is the home folder. Defaults to the home folder. Hidden files and folders are never attached.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
           "name": "FETCHPROXY_WS_HOST",
           "description": "Bind interface for the fetchproxy concentrator, a literal IP only (default 127.0.0.1). Keep on loopback; it exists for hosted deployments that run each MCP in its own network namespace.",
           "isRequired": false,

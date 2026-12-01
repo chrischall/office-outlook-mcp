@@ -136,11 +136,13 @@ describe('every write tool is gated by a confirm token', () => {
     const { client } = stubClient();
     const h = await createTestHarness((s: McpServer) => registerWriteTools(s, client));
     const { tools } = await h.client.listTools();
-    expect(tools).toHaveLength(10);
-    // outlook_create_draft is the one ungated write: a draft reaches nobody.
-    const draft = tools.find((t) => t.name === 'outlook_create_draft');
-    expect(draft?.inputSchema.properties ?? {}).not.toHaveProperty('confirmToken');
-    for (const tool of tools.filter((t) => t.name !== 'outlook_create_draft')) {
+    expect(tools).toHaveLength(11);
+    // outlook_upload_slots writes nothing to the mailbox (it signs upload URLs),
+    // so it has no gate. outlook_create_draft asks only when it attaches files
+    // (they leave this machine); a plain draft reaches nobody.
+    const slots = tools.find((t) => t.name === 'outlook_upload_slots');
+    expect(slots?.inputSchema.properties ?? {}).not.toHaveProperty('confirmToken');
+    for (const tool of tools.filter((t) => !['outlook_create_draft', 'outlook_upload_slots'].includes(t.name))) {
       const props = tool.inputSchema.properties ?? {};
       expect(props).toHaveProperty('confirmToken');
       expect(props).not.toHaveProperty('confirm');

@@ -29,6 +29,20 @@ import {
 } from './_invite.js';
 import { mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
 import { composeBody, htmlAliasParam, resolveFormat, textAsHtml, writeFormatParam, type BodyFormat } from './_body.js';
+import {
+  attachAndVerify,
+  attachmentBinding,
+  attachmentPreview,
+  attachmentsParam,
+  attachmentSummary,
+  prepareAttachments,
+  registerUploadSlotsTool,
+  releaseAll,
+  requireScopes,
+  type AttachedFile,
+  type AttachmentOptions,
+  type PreparedAttachment,
+} from './_attach.js';
 
 export const recipientList = z
   .array(z.string().min(3))
@@ -308,7 +322,41 @@ export const createEventInput = z.object({
   confirmToken: confirmTokenParam,
 });
 
-export function registerWriteTools(server: McpServer, client: OutlookClient): void {
+/**
+ * How a tool description explains `attachments`. Kept here so every tool that
+ * takes them says the same thing.
+ */
+export const ATTACH_SENTENCE =
+  'To attach files pass `attachments` (on the hosted connector call outlook_upload_slots first and pass each blobKey): the message is written as a draft, the files are added to it, and it goes out only once Outlook shows every file on the draft. If a file fails, nothing is sent and the draft id is returned instead.';
+
+/**
+ * PidTagDeleteAfterSubmit: a draft sent with this set leaves no copy in Sent
+ * Items — how `saveToSentItems: false` is kept when the mail goes out as a
+ * draft (attachments) rather than through sendmail. Mock-verified only.
+ */
+const DELETE_AFTER_SUBMIT = { PropertyId: 'Boolean 0x0E01', Value: 'true' };
+
+/** What a write that attached files reports about them. */
+async function filesResult(files: PreparedAttachment[], attached: AttachedFile[]) {
+  const uploads = await releaseAll(files);
+  return { attachments: attached, ...(uploads ? { uploadsDeleted: uploads } : {}) };
+}
+
+/** A draft kept because its files did not all make it: never sent. */
+function keptDraft(base: Record<string, unknown>, draftId: string, webLink: string | undefined, attached: AttachedFile[], warning: string, sending: boolean) {
+  return minifiedResult({
+    ...base,
+    ...(sending ? { sent: false } : {}),
+    drafted: true,
+    draftId,
+    WebLink: webLink,
+    attached,
+    warning: `${sending ? 'Not sent. ' : ''}${warning} The draft is kept in Drafts (${draftId}): fix it with outlook_update_draft and send it with outlook_send_draft, or delete it.`,
+  });
+}
+
+export function registerWriteTools(server: McpServer, client: OutlookClient, attachOpts: AttachmentOptions = {}): void {
+  registerUploadSlotsTool(server, attachOpts);
   server.registerTool(
     'outlook_send_message',
     {
@@ -316,7 +364,9 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
         'Send an email from the signed-in mailbox.' +
         ' ' +
         CONFIRM_FLOW_SENTENCE +
-        ' The preview shows exactly what would be sent. ' +
+        ' The preview shows exactly what would be sent, including each attached file (name, size, type). ' +
+        ATTACH_SENTENCE +
+        ' ' +
         TIMEOUT_SENTENCE +
         ' ' +
         CONFIRM_INJECTION_RULE,
@@ -331,10 +381,15 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
         format: writeFormatParam,
         html: htmlAliasParam,
         saveToSentItems: z.boolean().optional().describe('Keep a copy in Sent Items (default true)'),
+        attachments: attachmentsParam,
         confirmToken: confirmTokenParam,
       }),
     },
-    async ({ to, cc, bcc, subject, body, format, html, saveToSentItems, confirmToken }, ctx) => {
+    async ({ to, cc, bcc, subject, body, format, html, saveToSentItems, attachments, confirmToken }, ctx) => {
+      const files = await prepareAttachments(attachments, attachOpts);
+      if (files.length) {
+        return sendWithAttachments({ to, cc, bcc, subject, body, format, html, saveToSentItems, confirmToken }, files, ctx);
+      }
       const payload = {
         Message: {
           ...messageBody(subject, body, resolveFormat(format, html)),
@@ -364,12 +419,77 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
     },
   );
 
+  /**
+   * outlook_send_message with files: create the message as a draft, add the
+   * files, check Outlook's copy has them all, then send that draft. The
+   * sendmail route is left to plain mail, unchanged.
+   */
+  async function sendWithAttachments(
+    a: {
+      to?: string[]; cc?: string[]; bcc?: string[]; subject: string; body: string;
+      format?: BodyFormat; html?: boolean; saveToSentItems?: boolean; confirmToken?: string;
+    },
+    files: PreparedAttachment[],
+    ctx: Parameters<typeof confirmWrite>[0],
+  ) {
+    await requireScopes(client, ['Mail.ReadWrite', 'Mail.Send'], 'attach files and send them');
+    const message = {
+      ...messageBody(a.subject, a.body, resolveFormat(a.format, a.html)),
+      ToRecipients: toRecipients(a.to),
+      ...(a.cc?.length ? { CcRecipients: toRecipients(a.cc) } : {}),
+      ...(a.bcc?.length ? { BccRecipients: toRecipients(a.bcc) } : {}),
+      ...(a.saveToSentItems === false ? { SingleValueExtendedProperties: [DELETE_AFTER_SUBMIT] } : {}),
+    };
+    const recipients = [...(a.to ?? []), ...(a.cc ?? []), ...(a.bcc ?? [])].join(', ');
+    const gate = await confirmWrite(ctx, {
+      tool: 'outlook_send_message',
+      action: 'mail.send',
+      message: 'Review and confirm this email and its attachments before it is sent:',
+      summary: `Send mail "${a.subject}" to ${recipients || '(no recipients)'}${attachmentSummary(files)}`,
+      account: undefined,
+      // Draft → attach → send; the token binds each file's SHA-256, so a file
+      // that changes before the confirmed call no longer matches it.
+      request: {
+        method: 'POST',
+        path: '/me/messages',
+        body: { Message: message, SaveToSentItems: a.saveToSentItems !== false, Attachments: attachmentBinding(files) },
+      },
+      preview: { attachments: attachmentPreview(files, `email "${a.subject}" to ${recipients || '(no recipients)'}`) },
+      confirmToken: a.confirmToken,
+    });
+    if (gate) return gate;
+
+    const create = await writeOrUnknown(
+      () => client.write<{ Id?: string; WebLink?: string }>('POST', '/me/messages', message),
+      'Drafts',
+    );
+    if (!create.ok) return create.result;
+    const draftId = create.value?.Id;
+    if (!draftId) {
+      throw new McpToolError('Outlook did not return the draft it created, so nothing was attached or sent.', {
+        hint: 'Check the Drafts folder before trying again.',
+      });
+    }
+    const att = await attachAndVerify(client, draftId, files);
+    if (!att.ok) return keptDraft({ subject: a.subject }, draftId, create.value?.WebLink, att.attached, att.warning, true);
+    const sent = await writeOrUnknown(() => client.write('POST', `${messagePath(draftId)}/send`), 'Sent Items');
+    if (!sent.ok) return sent.result;
+    return minifiedResult({
+      sent: true,
+      messageId: draftId,
+      subject: a.subject,
+      recipients: recipients || null,
+      ...(await filesResult(files, att.attached)),
+      note: 'Outlook files the sent copy in Sent Items under a new id.',
+    });
+  }
+
   server.registerTool(
     'outlook_create_draft',
     {
       description:
         'Create a draft message in the Drafts folder without sending it. Returns the created draft, which can be changed with outlook_update_draft and sent with outlook_send_draft. ' +
-        'It does not ask to confirm: a draft reaches nobody until it is sent. Calling it twice leaves two drafts. ' +
+        'Without `attachments` it does not ask to confirm: a draft reaches nobody until it is sent. With `attachments` it asks first, because the files leave this machine: the preview lists each file (name, size, type) and nothing is uploaded until it is confirmed; the result lists each file attached. Calling it twice leaves two drafts. ' +
         TIMEOUT_SENTENCE,
       // Self-only and additive, like outlook_reply with draftOnly: nothing is
       // overwritten or sent. Not idempotent: a repeat creates a second draft.
@@ -382,14 +502,31 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
         body: z.string().describe('Message body'),
         format: writeFormatParam,
         html: htmlAliasParam,
+        attachments: attachmentsParam,
+        confirmToken: confirmTokenParam.describe('Only with `attachments`: the token from the preview'),
       }),
     },
-    async ({ to, cc, subject, body, format, html }) => {
+    async ({ to, cc, subject, body, format, html, attachments, confirmToken }, ctx) => {
       const payload = {
         ...messageBody(subject, body, resolveFormat(format, html)),
         ToRecipients: toRecipients(to),
         ...(cc?.length ? { CcRecipients: toRecipients(cc) } : {}),
       };
+      const files = await prepareAttachments(attachments, attachOpts);
+      if (files.length) {
+        await requireScopes(client, ['Mail.ReadWrite'], 'attach files to a draft');
+        const gate = await confirmWrite(ctx, {
+          tool: 'outlook_create_draft',
+          action: 'mail.draft_create',
+          message: 'Review and confirm these files before they are uploaded to a new draft (nothing is sent):',
+          summary: `Create draft "${subject}"${attachmentSummary(files)}. Nothing is sent.`,
+          account: undefined,
+          request: { method: 'POST', path: '/me/messages', body: { ...payload, Attachments: attachmentBinding(files) } },
+          preview: { attachments: attachmentPreview(files, `new draft "${subject}" in Drafts`) },
+          confirmToken,
+        });
+        if (gate) return gate;
+      }
       // Nothing leaves the mailbox, so there is no one to protect with a
       // confirmation (same rule as outlook_reply draftOnly). A lost answer
       // says to look in Drafts before retrying, so a retry does not duplicate.
@@ -399,6 +536,24 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
       );
       if (!create.ok) return create.result;
       const created = create.value;
+      if (files.length) {
+        if (!created?.Id) {
+          throw new McpToolError('Outlook did not return the draft it created, so the files were not attached.', {
+            hint: 'Check the Drafts folder before trying again.',
+          });
+        }
+        const att = await attachAndVerify(client, created.Id, files);
+        if (!att.ok) {
+          return minifiedResult({
+            created: true,
+            Id: created.Id,
+            WebLink: created.WebLink,
+            attached: att.attached,
+            warning: `${att.warning} The draft was created without all its files: add them with outlook_update_draft, or delete it.`,
+          });
+        }
+        return minifiedResult({ created: true, Id: created.Id, WebLink: created.WebLink, ...(await filesResult(files, att.attached)) });
+      }
       return minifiedResult({ created: true, Id: created?.Id, WebLink: created?.WebLink });
     },
   );
@@ -1088,10 +1243,12 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
     'outlook_reply',
     {
       description:
-        'Reply, reply-all or forward a message, with `comment` as your new text above the quoted original. Outlook picks the recipients for reply (the sender, or its Reply-To) and reply-all (sender plus the original To and Cc, minus you); a forward needs `to`. `cc` and `bcc` ADD people on top of those: on a reply-all the thread\'s existing Cc is kept and yours is appended, never replaced. `format: "markdown"` sends the comment formatted (bold, lists, links, quotes) above the quote. `draftOnly: true` leaves the reply in Drafts and returns its id, sending nothing and asking no confirmation; otherwise it is sent at once, in this one call even with `cc`/`bcc` or a formatted comment (no separate draft edit or send needed).' +
+        'Reply, reply-all or forward a message, with `comment` as your new text above the quoted original. Outlook picks the recipients for reply (the sender, or its Reply-To) and reply-all (sender plus the original To and Cc, minus you); a forward needs `to`. `cc` and `bcc` ADD people on top of those: on a reply-all the thread\'s existing Cc is kept and yours is appended, never replaced. `format: "markdown"` sends the comment formatted (bold, lists, links, quotes) above the quote. `draftOnly: true` leaves the reply in Drafts and returns its id, sending nothing and asking no confirmation; otherwise it is sent at once, in this one call even with `cc`/`bcc`, a formatted comment or attachments (no separate draft edit or send needed). With `attachments`, even `draftOnly` asks first, because the files leave this machine.' +
         ' ' +
         CONFIRM_FLOW_SENTENCE +
-        ' The preview shows the recipients, subject and comment. ' +
+        ' The preview shows the recipients, subject, comment and each attached file. ' +
+        ATTACH_SENTENCE +
+        ' ' +
         TIMEOUT_SENTENCE +
         ' ' +
         CONFIRM_INJECTION_RULE +
@@ -1111,10 +1268,11 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
           .boolean()
           .optional()
           .describe('Save to Drafts instead of sending (default false)'),
+        attachments: attachmentsParam,
         confirmToken: confirmTokenParam,
       }),
     },
-    async ({ messageId, mode, comment, format, to, cc, bcc, draftOnly, confirmToken }, ctx) => {
+    async ({ messageId, mode, comment, format, to, cc, bcc, draftOnly, attachments, confirmToken }, ctx) => {
       const commentFormat = resolveFormat(format, undefined);
       if (mode === 'forward' && !to?.length) {
         throw new McpToolError('A forward needs at least one recipient.', {
@@ -1125,6 +1283,14 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
         throw new McpToolError('`to` applies only to a forward.', {
           hint: 'A reply goes where Outlook computes; add people with `cc`/`bcc`, use mode "forward" to send it somewhere else, or outlook_send_message.',
         });
+      }
+      const files = await prepareAttachments(attachments, attachOpts);
+      if (files.length) {
+        await requireScopes(
+          client,
+          draftOnly === true ? ['Mail.ReadWrite'] : ['Mail.ReadWrite', 'Mail.Send'],
+          draftOnly === true ? 'attach files to a draft' : 'attach files and send them',
+        );
       }
       const { send, draft, prefix } = REPLY_MODES[mode];
       const base = messagePath(messageId);
@@ -1137,7 +1303,8 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
       const adding = extraCc.length > 0 || extraBcc.length > 0;
       // The same goes for a formatted comment: the send endpoints insert the
       // comment as plain text, so it is written into a draft as HTML instead.
-      const viaDraft = adding || commentFormat !== 'text';
+      // And for files, which can only be added to a draft.
+      const viaDraft = adding || commentFormat !== 'text' || files.length > 0;
       // Outlook's own entries are kept as they are (with their display
       // names); only addresses not already there are appended.
       const merged = (have: Address[] | undefined, extra: string[]) => {
@@ -1163,7 +1330,10 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
        */
       const buildDraft = async (
         sending: boolean,
-      ): Promise<{ ok: true; created: DraftReply; after: DraftReply | undefined } | { ok: false; result: ReturnType<typeof minifiedResult> }> => {
+      ): Promise<
+        | { ok: true; created: DraftReply; after: DraftReply | undefined; attached: AttachedFile[] }
+        | { ok: false; result: ReturnType<typeof minifiedResult> }
+      > => {
         // The create is not idempotent: a retry after a lost answer leaves a
         // second draft, so an unconfirmed one says to look in Drafts first.
         const create = await writeOrUnknown(() => client.write<DraftReply>('POST', `${base}/${draft}`, {}), 'Drafts');
@@ -1180,7 +1350,10 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
             ...forwardTo,
             ...addedRecipients(created),
           });
-          return { ok: true, created, after };
+          if (files.length === 0) return { ok: true, created, after, attached: [] };
+          const att = await attachAndVerify(client, created.Id, files);
+          if (!att.ok) return { ok: false, result: keptDraft({ mode }, created.Id, created.WebLink, att.attached, att.warning, sending) };
+          return { ok: true, created, after, attached: att.attached };
         } catch (e) {
           const what = `your comment${mode === 'forward' || adding ? ' and recipients' : ''}`;
           const reason = e instanceof Error ? e.message : String(e);
@@ -1221,10 +1394,35 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
 
       if (draftOnly === true) {
         // Nothing leaves the mailbox: the draft sits in Drafts until sent from
-        // Outlook, so there is no one to protect with a confirmation.
+        // Outlook, so there is no one to protect with a confirmation — unless
+        // files are attached, which do leave this machine.
+        if (files.length) {
+          const gate = await confirmWrite(ctx, {
+            tool: 'outlook_reply',
+            action: 'mail.reply_draft',
+            message: 'Review and confirm these files before they are uploaded to a reply draft (nothing is sent):',
+            summary: `Draft a ${mode} to message ${messageId}${attachmentSummary(files)}. Nothing is sent.`,
+            account: undefined,
+            target: messageId,
+            request: {
+              method: 'POST',
+              path: `${base}/${draft}`,
+              body: { Comment: comment, ...forwardTo, addCc: extraCc, addBcc: extraBcc, format: commentFormat, Attachments: attachmentBinding(files) },
+            },
+            preview: { attachments: attachmentPreview(files, `${mode} draft in Drafts`) },
+            confirmToken,
+          });
+          if (gate) return gate;
+        }
         const built = await buildDraft(false);
         if (!built.ok) return built.result;
-        return minifiedResult({ drafted: true, mode, draftId: built.created.Id, WebLink: built.created.WebLink });
+        return minifiedResult({
+          drafted: true,
+          mode,
+          draftId: built.created.Id,
+          WebLink: built.created.WebLink,
+          ...(files.length ? await filesResult(files, built.attached) : {}),
+        });
       }
 
       // What Outlook will address the reply to, for the preview. The send
@@ -1260,7 +1458,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
         summary:
           `${mode === 'forward' ? 'Forward' : mode === 'replyAll' ? 'Reply all' : 'Reply'} "${subject}"` +
           ` to ${who || '(no recipients)'}${mode === 'replyAll' ? ' (Outlook leaves out your own address)' : ''}` +
-          `, with comment: "${comment}"`,
+          `, with comment: "${comment}"${attachmentSummary(files)}`,
         // One signed-in mailbox per server process.
         account: undefined,
         target: messageId,
@@ -1268,8 +1466,19 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
         // → send; the token is bound to the people added and the format, so a
         // preview without them cannot send with them.
         request: viaDraft
-          ? { method: 'POST', path: `${base}/${draft}`, body: { ...payload, addCc: extraCc, addBcc: extraBcc, format: commentFormat } }
+          ? {
+              method: 'POST',
+              path: `${base}/${draft}`,
+              body: {
+                ...payload,
+                addCc: extraCc,
+                addBcc: extraBcc,
+                format: commentFormat,
+                ...(files.length ? { Attachments: attachmentBinding(files) } : {}),
+              },
+            }
           : { method: 'POST', path, body: payload },
+        ...(files.length ? { preview: { attachments: attachmentPreview(files, `${mode} "${subject}" to ${who || '(no recipients)'}`) } } : {}),
         confirmToken,
       });
       if (gate) return gate;
@@ -1321,6 +1530,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient): vo
         ...cappedRecipients('to', shownTo),
         ...cappedRecipients('cc', shownCc),
         ...(shownBcc.length ? cappedRecipients('bcc', shownBcc) : {}),
+        ...(files.length ? { messageId: draftId, ...(await filesResult(files, built.attached)) } : {}),
       });
     },
   );

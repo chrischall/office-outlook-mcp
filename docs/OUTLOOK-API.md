@@ -183,6 +183,28 @@ warning when the value did not move.
 Note `POST /me/messages/{id}/move` assigns the message a **new `Id`**; the old
 one stops resolving.
 
+### Attachments on outgoing mail (NOT yet exercised live)
+
+Added for `attachments` on send/draft/reply. These shapes come from Microsoft's
+documentation and are covered by mocked tests only; check them live with
+`scripts/manual-send-attachment.mjs` before relying on them:
+
+| step | request |
+| --- | --- |
+| small file (< 3 MiB) | `POST /me/messages/{draftId}/attachments` with `{"@odata.type":"#Microsoft.OutlookServices.FileAttachment","Name","ContentType","ContentBytes"}` |
+| large file | `POST /me/messages/{draftId}/attachments/createUploadSession` with `{"AttachmentItem":{"AttachmentType":"File","Name","Size"}}` → `UploadUrl`; documented for Graph v1.0 and Outlook REST **beta**, not v2.0, so the client tries v2.0 and on 400/404/405 retries on `/api/beta` |
+| upload ranges | `PUT {UploadUrl}` (no Authorization header: the URL carries `authtoken=`), `Content-Range: bytes a-b/total`, ranges of 3.125 MiB (a multiple of 320 KiB); 200 until the last, 201 on it |
+| check | `GET /me/messages/{draftId}/attachments?$select=Id,Name,Size,ContentType` must show every file before the send |
+| send | `POST /me/messages/{draftId}/send` (as verified above) |
+| remove | `DELETE /me/messages/{draftId}/attachments/{attachmentId}` |
+| no Sent Items copy | the draft carries `SingleValueExtendedProperties: [{"PropertyId":"Boolean 0x0E01","Value":"true"}]` (PidTagDeleteAfterSubmit) |
+
+Open questions for the live check: whether v2.0 answers `createUploadSession`
+at all (and if not, whether beta does for this token); whether the upload URL
+is on `outlook.office.com` (the client refuses any other host); whether the
+final PUT's `Location` names the attachment; and whether PidTagDeleteAfterSubmit
+is honoured on `/send`.
+
 ### Teams meetings (executed live 2026-10-08)
 
 Unlike the routes above, these were **round-tripped**, on two test events with
