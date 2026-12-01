@@ -391,3 +391,100 @@ describe('stripBearer', () => {
     expect(stripBearer('  abc  ')).toBe('abc');
   });
 });
+
+/**
+ * Attachment uploads. Mocked fetch only: the upload-session route and the
+ * shape of its answer follow Microsoft's Graph v1.0 / Outlook REST beta
+ * documentation and were not exercised live when this was written.
+ */
+describe('attachment upload sessions', () => {
+  const token = (claims: Record<string, unknown>) =>
+    `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, ...claims })).toString('base64url')}.x`;
+  const UPLOAD = "https://outlook.office.com/api/v2.0/Users('u')/Messages('m')/AttachmentSessions('s')?authtoken=abc";
+
+  it('opens a session on v2.0 when v2.0 knows the route', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ UploadUrl: UPLOAD, NextExpectedRanges: ['0-'] }, 201));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl });
+    const r = await c.createAttachmentUploadSession('m 1', { AttachmentType: 'File', Name: 'a.zip', Size: 5_000_000 });
+    expect(r).toEqual({ uploadUrl: UPLOAD, api: 'v2.0' });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${DEFAULT_API_BASE}/me/messages/m%201/attachments/createUploadSession`);
+    expect(JSON.parse(String(init.body))).toEqual({ AttachmentItem: { AttachmentType: 'File', Name: 'a.zip', Size: 5_000_000 } });
+  });
+
+  it('falls back to the beta API when v2.0 does not know the route', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'RequestBroker--ParseUri' } }, 400))
+      .mockResolvedValueOnce(jsonResponse({ uploadUrl: UPLOAD }, 201));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl });
+    const r = await c.createAttachmentUploadSession('m1', { AttachmentType: 'File', Name: 'a.zip', Size: 5_000_000 });
+    expect(r.api).toBe('beta');
+    expect(fetchImpl.mock.calls[1][0]).toBe('https://outlook.office.com/api/beta/me/messages/m1/attachments/createUploadSession');
+  });
+
+  it('refuses an upload URL that is not on an Outlook host', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ UploadUrl: 'https://evil.example/upload' }, 201));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl });
+    await expect(c.createAttachmentUploadSession('m1', { AttachmentType: 'File', Name: 'a', Size: 5 })).rejects.toThrow(/not an Outlook API host/);
+  });
+
+  it('PUTs a byte range with Content-Range and no Authorization header', async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 201, headers: { Location: "https://outlook.office.com/api/v2.0/Users('u')/Messages('m')/Attachments('att-9')" } }));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl });
+    const r = await c.putAttachmentChunk(UPLOAD, new Uint8Array([1, 2, 3]), 7, 10);
+    expect(r).toEqual({ done: true, attachmentId: 'att-9' });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(UPLOAD);
+    const headers = new Headers(init.headers);
+    expect(init.method).toBe('PUT');
+    expect(headers.get('content-range')).toBe('bytes 7-9/10');
+    expect(headers.get('authorization')).toBeNull();
+  });
+
+  it('reports a refused range with its status', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', { status: 403 }));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl });
+    await expect(c.putAttachmentChunk(UPLOAD, new Uint8Array([1]), 0, 1)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('reads the token scopes from its scp claim', async () => {
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({ scp: 'Mail.ReadWrite Mail.Send' }) }) });
+    expect(await c.tokenScopes()).toEqual(['Mail.ReadWrite', 'Mail.Send']);
+    const opaque = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: 'not-a-jwt' }) });
+    expect(await opaque.tokenScopes()).toBeUndefined();
+  });
+
+  it('refuses a session answer with no upload URL, and does not retry other errors on beta', async () => {
+    const none = vi.fn(async () => jsonResponse({}, 201));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl: none });
+    await expect(c.createAttachmentUploadSession('m1', { AttachmentType: 'File', Name: 'a', Size: 5 })).rejects.toThrow(/no UploadUrl/);
+
+    const denied = vi.fn(async () => jsonResponse({ error: { code: 'ErrorAccessDenied' } }, 403));
+    const d = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl: denied });
+    await expect(d.createAttachmentUploadSession('m1', { AttachmentType: 'File', Name: 'a', Size: 5 })).rejects.toMatchObject({ status: 403 });
+    expect(denied).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no beta fallback when the API base is not a /v2.0 base', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ error: { code: 'x' } }, 404));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}), OUTLOOK_API_BASE: 'https://outlook.office.com/api/custom' }), fetchImpl });
+    await expect(c.createAttachmentUploadSession('m1', { AttachmentType: 'File', Name: 'a', Size: 5 })).rejects.toMatchObject({ status: 404 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a range that never completed, and refuses a malformed upload URL', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError('fetch failed');
+    });
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl });
+    await expect(c.putAttachmentChunk(UPLOAD, new Uint8Array([1]), 0, 2)).rejects.toThrow(/stopped at byte 0 of 2/);
+    await expect(c.putAttachmentChunk('not a url', new Uint8Array([1]), 0, 1)).rejects.toThrow(/not a URL/);
+    const fine = vi.fn(async () => new Response(null, { status: 200 }));
+    const f = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl: fine });
+    expect(await f.putAttachmentChunk(UPLOAD, new Uint8Array([1]), 0, 2)).toEqual({ done: false });
+    const failing = vi.fn(async () => new Response('', { status: 500 }));
+    const g = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token({}) }), fetchImpl: failing });
+    await expect(g.putAttachmentChunk(UPLOAD, new Uint8Array([1]), 0, 2)).rejects.toMatchObject({ status: 500 });
+  });
+});

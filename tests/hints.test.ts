@@ -101,6 +101,7 @@ const EXPECTED_INTENT: Record<string, string> = {
   outlook_ask_copilot: 'lookup',
   outlook_confirm: 'other',
   outlook_batch: 'change',
+  outlook_upload_slots: 'other',
 };
 
 describe('_meta.mint on tools/list', () => {

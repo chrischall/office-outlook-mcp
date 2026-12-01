@@ -84,6 +84,7 @@ export class OutlookClient {
    */
   readonly #configError: McpToolError | null = null;
   #api: ApiClient | null = null;
+  #betaApi: ApiClient | null = null;
   readonly #env: NodeJS.ProcessEnv;
   readonly #capture: () => Promise<string>;
   readonly #fetchImpl: typeof fetch;
@@ -280,6 +281,146 @@ export class OutlookClient {
     return this.#client().fetchJson<T>(method, path, {
       body: body === undefined ? undefined : body,
     });
+  }
+
+  /**
+   * Open an upload session for one large file attachment on draft
+   * `messageId` (`POST …/me/messages/{id}/attachments/createUploadSession`).
+   *
+   * The route is documented for Microsoft Graph v1.0 and Outlook REST *beta*;
+   * v2.0 does not document it. So v2.0 is tried first and, when v2.0 does not
+   * know the route (400 / 404 / 405), the same request goes to the `beta`
+   * sibling of the API base, which the same token (aud outlook.office.com)
+   * reaches. Neither was exercised live when this was written: see
+   * docs/OUTLOOK-API.md. Returns the session's upload URL, which carries its
+   * own credential.
+   */
+  async createAttachmentUploadSession(
+    messageId: string,
+    item: { AttachmentType: 'File'; Name: string; Size: number },
+  ): Promise<{ uploadUrl: string; api: 'v2.0' | 'beta' }> {
+    this.#requireConfigured();
+    const path = `/me/messages/${encodeURIComponent(messageId)}/attachments/createUploadSession`;
+    const body = { AttachmentItem: item };
+    const urlOf = (r: { UploadUrl?: string; uploadUrl?: string } | undefined) => r?.UploadUrl ?? r?.uploadUrl;
+    let api: 'v2.0' | 'beta' = 'v2.0';
+    let reply: { UploadUrl?: string; uploadUrl?: string } | undefined;
+    try {
+      reply = await this.#client().fetchJson('POST', path, { body });
+    } catch (e) {
+      const status = errorStatusOf(e);
+      const beta = this.#betaClient();
+      if (!beta || (status !== 400 && status !== 404 && status !== 405)) throw e;
+      api = 'beta';
+      reply = await beta.fetchJson('POST', path, { body });
+    }
+    const uploadUrl = urlOf(reply);
+    if (!uploadUrl) {
+      throw new McpToolError('Outlook opened no upload session (its answer had no UploadUrl).', {
+        hint: 'Nothing was sent. Try again, or attach a file under 3 MB.',
+      });
+    }
+    this.#checkUploadUrl(uploadUrl);
+    return { uploadUrl, api };
+  }
+
+  /**
+   * PUT one byte range of a file to an upload session URL. The URL carries
+   * its own short-lived credential (`authtoken=`), so no Authorization header
+   * is sent with it (as Microsoft documents for upload sessions). Returns
+   * `done: true` on the final range (201), with the attachment id when
+   * Outlook names it in a Location header.
+   */
+  async putAttachmentChunk(
+    uploadUrl: string,
+    chunk: Uint8Array,
+    start: number,
+    total: number,
+  ): Promise<{ done: boolean; attachmentId?: string }> {
+    this.#requireConfigured();
+    this.#checkUploadUrl(uploadUrl);
+    const end = start + chunk.length - 1;
+    let res: Response;
+    try {
+      res = await this.#fetchImpl(uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+        },
+        // A copy: fetch wants an ArrayBuffer-backed view, and the chunk is a window on a bigger one.
+        body: new Uint8Array(chunk),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (e) {
+      throw new McpToolError(`The attachment upload stopped at byte ${start} of ${total}: ${e instanceof Error ? e.message : String(e)}`, {
+        hint: 'Nothing was sent. Check the draft in Drafts before trying again.',
+        kind: 'transport',
+        cause: e,
+      });
+    }
+    if (!res.ok) {
+      throw new McpToolError(`Outlook refused part of the attachment (HTTP ${res.status} at byte ${start} of ${total}).`, {
+        hint: res.status === 403
+          ? 'The token may lack the Mail.ReadWrite permission needed to add attachments. Nothing was sent.'
+          : 'Nothing was sent. Check the draft in Drafts before trying again.',
+        status: res.status,
+      });
+    }
+    const location = res.headers.get('location') ?? undefined;
+    const attachmentId = location ? /Attachments\('([^']+)'\)/i.exec(location)?.[1] : undefined;
+    return { done: res.status === 201 || end + 1 >= total, ...(attachmentId ? { attachmentId } : {}) };
+  }
+
+  /**
+   * The scopes (`scp`) the held token grants, read from its JWT payload, or
+   * `undefined` when the token is not a readable JWT. Only used to refuse an
+   * attachment send up front with the missing permission named.
+   */
+  async tokenScopes(): Promise<string[] | undefined> {
+    this.#requireConfigured();
+    const token = await this.#tokenManager().getAccessToken();
+    const part = token.split('.')[1];
+    if (!part) return undefined;
+    try {
+      const claims = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as { scp?: unknown };
+      return typeof claims.scp === 'string' ? claims.scp.split(' ').filter(Boolean) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The `beta` sibling of a `/v2.0` API base, or `null` when the base is not one. */
+  #betaClient(): ApiClient | null {
+    if (!/\/v2\.0\/?$/.test(this.#baseUrl)) return null;
+    this.#betaApi ??= createApiClient({
+      baseUrl: this.#baseUrl.replace(/\/v2\.0\/?$/, '/beta'),
+      tokenManager: this.#tokenManager(),
+      serviceName: 'Outlook',
+      fetchImpl: this.#fetchImpl,
+      timeout: 60_000,
+      baseHeaders: { Accept: 'application/json' },
+    });
+    return this.#betaApi;
+  }
+
+  /**
+   * An upload URL must be https on the API's own host (or Outlook's other
+   * REST host): the file's bytes go to it, so a URL anywhere else is refused.
+   */
+  #checkUploadUrl(url: string): void {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      throw new McpToolError('Outlook returned an upload URL that is not a URL; nothing was uploaded.');
+    }
+    const allowed = new Set([new URL(this.#baseUrl).hostname, 'outlook.office.com', 'outlook.office365.com']);
+    if (u.protocol !== 'https:' || !allowed.has(u.hostname)) {
+      throw new McpToolError(`Refusing to upload an attachment to ${u.protocol}//${u.hostname}: not an Outlook API host.`, {
+        hint: 'Nothing was uploaded or sent.',
+      });
+    }
   }
 
   /** The API base this client talks to. Non-secret; safe for healthcheck output. */

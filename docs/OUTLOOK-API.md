@@ -183,6 +183,31 @@ warning when the value did not move.
 Note `POST /me/messages/{id}/move` assigns the message a **new `Id`**; the old
 one stops resolving.
 
+### Attachments on outgoing mail (send path executed live 2026-12-01)
+
+Added for `attachments` on send/draft/reply. On 2026-12-01
+`scripts/manual-send-attachment.mjs --send` sent a mail to the signed-in user
+with a 36-byte text file (the single `POST …/attachments` route) and a 4 MiB
+file (the upload-session route); it arrived with both files intact. Which API
+version answered `createUploadSession` (v2.0, or the beta retry) was not
+logged. The remove, reply and no-Sent-Items rows below are still covered by
+mocked tests only.
+
+| step | request |
+| --- | --- |
+| small file (< 3 MiB) | `POST /me/messages/{draftId}/attachments` with `{"@odata.type":"#Microsoft.OutlookServices.FileAttachment","Name","ContentType","ContentBytes"}` |
+| large file | `POST /me/messages/{draftId}/attachments/createUploadSession` with `{"AttachmentItem":{"AttachmentType":"File","Name","Size"}}` → `UploadUrl`; documented for Graph v1.0 and Outlook REST **beta**, not v2.0, so the client tries v2.0 and on 400/404/405 retries on `/api/beta` |
+| upload ranges | `PUT {UploadUrl}` (no Authorization header: the URL carries `authtoken=`), `Content-Range: bytes a-b/total`, ranges of 3.125 MiB (a multiple of 320 KiB); 200 until the last, 201 on it |
+| check | `GET /me/messages/{draftId}/attachments?$select=Id,Name,Size,ContentType` must show every file before the send |
+| send | `POST /me/messages/{draftId}/send` (as verified above) |
+| remove | `DELETE /me/messages/{draftId}/attachments/{attachmentId}` |
+| no Sent Items copy | the draft carries `SingleValueExtendedProperties: [{"PropertyId":"Boolean 0x0E01","Value":"true"}]` (PidTagDeleteAfterSubmit) |
+
+Still open: whether the final PUT's `Location` names the attachment (the id is
+optional in the result), and whether PidTagDeleteAfterSubmit is honoured on
+`/send`. The upload-session URL was accepted by the client's host check, so it
+is on an Outlook host.
+
 ### Teams meetings (executed live 2026-10-08)
 
 Unlike the routes above, these were **round-tripped**, on two test events with

@@ -42,6 +42,7 @@
         "OUTLOOK_TOKEN_CACHE": "${user_config.outlook_token_cache}",
         "OUTLOOK_TOKEN_FILE": "${user_config.outlook_token_file}",
         "OUTLOOK_OUTPUT_DIR": "${user_config.outlook_output_dir}",
+        "OUTLOOK_ATTACHMENT_ROOTS": "${user_config.outlook_attachment_roots}",
         "FETCHPROXY_WS_HOST": "${user_config.fetchproxy_ws_host}",
         "FETCHPROXY_IDENTITY_DIR": "${user_config.fetchproxy_identity_dir}",
         "MCP_CONFIRM_MODE": "${user_config.confirm_mode}",
@@ -112,6 +113,12 @@
       "type": "string",
       "title": "Export folder (optional)",
       "description": "Absolute directory where outlook_export_messages and outlook_export_events write their files. Defaults to ~/Downloads/office-outlook-mcp. When set, a per-call dest must be inside it.",
+      "required": false
+    },
+    "outlook_attachment_roots": {
+      "type": "string",
+      "title": "Folders files may be attached from (optional)",
+      "description": "Folders a local install may attach files from (send, draft, reply), separated by ':' (';' on Windows); ~ is your home folder. Defaults to your home folder. Hidden files and folders are never attached.",
       "required": false
     },
     "fetchproxy_ws_host": {
@@ -223,15 +230,19 @@
     },
     {
       "name": "outlook_send_message",
-      "description": "Send an email (asks you to confirm first)"
+      "description": "Send an email, optionally with attached files (asks you to confirm first; the preview lists each file)"
     },
     {
       "name": "outlook_create_draft",
-      "description": "Create a draft in Drafts without sending it (no confirmation: it reaches nobody)"
+      "description": "Create a draft in Drafts without sending it (no confirmation unless it attaches files)"
     },
     {
       "name": "outlook_update_draft",
-      "description": "Edit an unsent draft's subject, body or recipients (asks you to confirm first)"
+      "description": "Edit an unsent draft's subject, body, recipients or attachments (asks you to confirm first)"
+    },
+    {
+      "name": "outlook_upload_slots",
+      "description": "Hosted connector: signed upload URLs for files to attach (pass each blobKey in attachments)"
     },
     {
       "name": "outlook_send_draft",
@@ -271,7 +282,7 @@
     },
     {
       "name": "outlook_reply",
-      "description": "Reply, reply-all or forward a message, or save it as a draft (asks you to confirm first when sending)"
+      "description": "Reply, reply-all or forward a message, optionally with attached files, or save it as a draft (asks you to confirm first when sending or attaching)"
     },
     {
       "name": "outlook_create_folder",
