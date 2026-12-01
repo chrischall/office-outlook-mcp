@@ -183,11 +183,15 @@ warning when the value did not move.
 Note `POST /me/messages/{id}/move` assigns the message a **new `Id`**; the old
 one stops resolving.
 
-### Attachments on outgoing mail (NOT yet exercised live)
+### Attachments on outgoing mail (send path executed live 2026-12-01)
 
-Added for `attachments` on send/draft/reply. These shapes come from Microsoft's
-documentation and are covered by mocked tests only; check them live with
-`scripts/manual-send-attachment.mjs` before relying on them:
+Added for `attachments` on send/draft/reply. On 2026-12-01
+`scripts/manual-send-attachment.mjs --send` sent a mail to the signed-in user
+with a 36-byte text file (the single `POST …/attachments` route) and a 4 MiB
+file (the upload-session route); it arrived with both files intact. Which API
+version answered `createUploadSession` (v2.0, or the beta retry) was not
+logged. The remove, reply and no-Sent-Items rows below are still covered by
+mocked tests only.
 
 | step | request |
 | --- | --- |
@@ -199,11 +203,10 @@ documentation and are covered by mocked tests only; check them live with
 | remove | `DELETE /me/messages/{draftId}/attachments/{attachmentId}` |
 | no Sent Items copy | the draft carries `SingleValueExtendedProperties: [{"PropertyId":"Boolean 0x0E01","Value":"true"}]` (PidTagDeleteAfterSubmit) |
 
-Open questions for the live check: whether v2.0 answers `createUploadSession`
-at all (and if not, whether beta does for this token); whether the upload URL
-is on `outlook.office.com` (the client refuses any other host); whether the
-final PUT's `Location` names the attachment; and whether PidTagDeleteAfterSubmit
-is honoured on `/send`.
+Still open: whether the final PUT's `Location` names the attachment (the id is
+optional in the result), and whether PidTagDeleteAfterSubmit is honoured on
+`/send`. The upload-session URL was accepted by the client's host check, so it
+is on an Outlook host.
 
 ### Teams meetings (executed live 2026-10-08)
 
