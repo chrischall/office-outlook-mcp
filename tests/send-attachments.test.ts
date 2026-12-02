@@ -486,6 +486,19 @@ describe('outlook_send_draft preview', () => {
     expect(first.text).toContain('contract.pdf');
     await h.close();
   });
+
+  it('says so when the attachments cannot be listed, instead of showing none', async () => {
+    const s = mailbox({ draftAtts: [{ Id: 'a1', Name: 'contract.pdf', Size: 2048 }], listError: true });
+    const h = await draftHarness(s.client);
+    const first = await call(h, 'outlook_send_draft', { id: 'd1' });
+    expect(first.out.status).toBe('confirmation-required');
+    const preview = first.out.preview as { action: string; willSend: { Attachments?: unknown } };
+    expect(preview.willSend.Attachments).toMatchObject({ unlisted: true, error: expect.stringContaining('read failed') });
+    expect(preview.action).toMatch(/could not list its attachments/);
+    expect(first.text).toMatch(/could not list/i);
+    expect(s.writes()).toEqual([]);
+    await h.close();
+  });
 });
 
 describe('outlook_reply with attachments', () => {
