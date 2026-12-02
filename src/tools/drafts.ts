@@ -5,11 +5,12 @@ import {
   CONFIRM_INJECTION_RULE,
   confirmTokenParam,
   confirmWrite,
+  currentCallSignal,
   errorStatusOf,
   McpToolError,
   minifiedResult,
 } from '@chrischall/mcp-utils';
-import type { OutlookClient } from '../client.js';
+import { isCredentialFailure, type OutlookClient } from '../client.js';
 import { workMeta } from './_hints.js';
 import { readBack, unverified } from './rules.js';
 import { messagePath, recipientList, TIMEOUT_SENTENCE, toRecipients, writeOrUnknown } from './writes.js';
@@ -386,12 +387,28 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
       }
       const path = `${messagePath(id)}/send`;
       // The files that go out with it, so the confirmation shows them too.
-      const files = (await listAttachments(client, id).catch(() => [])).map((a) => ({ name: a.Name, size: a.Size, type: a.ContentType }));
+      // A listing that fails must not read as "no attachments": the send still
+      // carries whatever files the draft holds, so the confirmation says it
+      // could not list them. A credential failure or an abort still stops here.
+      let files: { name?: string; size?: number; type?: string }[] = [];
+      let unlisted: { unlisted: true; error: string; note: string } | undefined;
+      try {
+        files = (await listAttachments(client, id)).map((a) => ({ name: a.Name, size: a.Size, type: a.ContentType }));
+      } catch (err) {
+        if (isCredentialFailure(err) || currentCallSignal()?.aborted) throw err;
+        unlisted = {
+          unlisted: true,
+          error: err instanceof Error ? err.message : String(err),
+          note: 'Could not list the attachments on this draft; any files it holds will still be sent with it.',
+        };
+      }
       const gate = await confirmWrite(ctx, {
         tool: 'outlook_send_draft',
         action: 'mail.send_draft',
         message: 'Review and confirm this email before it is sent:',
-        summary: `Send draft "${current.Subject ?? ''}" to ${recipients.join(', ')}`,
+        summary:
+          `Send draft "${current.Subject ?? ''}" to ${recipients.join(', ')}` +
+          (unlisted ? ' (could not list its attachments; any it has will be sent)' : ''),
         account: undefined,
         target: id,
         request: { method: 'POST', path },
@@ -402,7 +419,7 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
           Cc: view.Cc,
           Bcc: view.Bcc,
           Body: currentBody(current),
-          ...(files.length ? { Attachments: files } : {}),
+          ...(unlisted ? { Attachments: unlisted } : files.length ? { Attachments: files } : {}),
         },
         confirmToken,
       });
