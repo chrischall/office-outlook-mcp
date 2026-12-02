@@ -21,7 +21,7 @@ import {
   type ConvertibleFormat,
   type ConvertResult,
 } from '@chrischall/mcp-utils/convert';
-import type { OutlookClient, QueryParams } from '../client.js';
+import { isCredentialFailure, type OutlookClient, type QueryParams } from '../client.js';
 import { briefDate, briefLine, briefResult, spaced, workMeta } from './_hints.js';
 import {
   addr,
@@ -49,6 +49,7 @@ import {
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
 import { readBody, readFormatParam, resolveFormat } from './_body.js';
+import { fetchItemAttachment, itemFileName, ItemTooLargeError } from './_itemattach.js';
 
 /**
  * Well-known folder names the API accepts wherever a folder id is taken.
@@ -653,7 +654,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
     'outlook_list_attachments',
     {
       description:
-        "List a message's attachments (name, size, content type). Metadata only — this deliberately does not download bytes.",
+        "List a message's attachments (name, size, content type). Metadata only — this deliberately does not download bytes. Fetch one with outlook_get_attachment, attached Outlook items (a forwarded email, event or contact) included.",
       annotations: { readOnlyHint: true, openWorldHint: true },
       _meta: workMeta('lookup'),
       inputSchema: z.object({
@@ -679,7 +680,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
     'outlook_get_attachment',
     {
       description:
-        "Get one attachment's content (ids from outlook_list_attachments). A text-like file (text/*, JSON, CSV, XML, .ics) up to 5 MB is decoded to `text`, capped at 200 KB (`textTruncated` marks a cut). An image up to 5 MB comes back as image content the model can see. Anything else (PDF, Office, archives) or larger, up to 50 MB, is handed over as the file itself: on a hosted server a signed, expiring download link (`downloadUrl`, valid until `downloadExpiresAt`) — give it to the user; on a local install a fresh file (`path`) under OUTLOOK_OUTPUT_DIR, else ~/Downloads/office-outlook-mcp. `via` says which (image, resource, link or disk). Where neither route exists the result is metadata only and `hint` says why. An attached Outlook item (a forwarded email or event) or a cloud-file link has no bytes to return; the result says which. " +
+        "Get one attachment's content (ids from outlook_list_attachments). A text-like file (text/*, JSON, CSV, XML, .ics) up to 5 MB is decoded to `text`, capped at 200 KB (`textTruncated` marks a cut). An image up to 5 MB comes back as image content the model can see. Anything else (PDF, Office, archives) or larger, up to 50 MB, is handed over as the file itself: on a hosted server a signed, expiring download link (`downloadUrl`, valid until `downloadExpiresAt`) — give it to the user; on a local install a fresh file (`path`) under OUTLOOK_OUTPUT_DIR, else ~/Downloads/office-outlook-mcp. `via` says which (image, resource, link or disk). Where neither route exists the result is metadata only and `hint` says why. An attached Outlook item comes back the same way as a file named from its subject (`kind` item, with `itemType` and `format`): a forwarded email as its MIME (.eml, handed over as a file; read as text only where it cannot be handed over), an event as iCalendar (.ics) or a contact as vCard (.vcf), both read as text — or the item as JSON when Outlook gives neither; an email's own attachments stay inside the .eml. A cloud-file link has no bytes to return; the result says so. " +
         "A PDF, Excel workbook (.xlsx/.xlsm) or PowerPoint deck (.pptx) up to 50 MB is also converted so you can read it (`convert`, default \"auto\"): a PDF to Markdown (plus page images when it has little text, i.e. a scan), a workbook to one CSV per sheet, a deck to per-slide Markdown plus its embedded pictures. The converted content comes first (each text part in its own untrusted envelope, its text in `text`; images as image blocks), then the metadata block with `converted` (format, count, parts, notes); the original file is still handed over as a link or saved file as above, never inlined. If conversion fails the result is as without it, with `conversion_error` saying why." +
         ' ' + UNTRUSTED_DESCRIPTION_SUFFIX,
       annotations: { readOnlyHint: true, openWorldHint: true },
@@ -717,9 +718,58 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
       });
 
       if (kind === 'item') {
-        out.hint =
-          'This is an attached Outlook item (an email, event or contact), not a file, so it has no bytes to return. Ask the sender for it, or open the parent message in Outlook.';
-        return mailboxUntrusted(out);
+        // An attached email, event or contact: its MIME (.eml), iCalendar
+        // (.ics) or vCard (.vcf) — or its JSON when Outlook will not give
+        // those — handed back like a file. An email's own attachments stay
+        // inside the .eml.
+        if ((meta.Size ?? 0) > MAX_DOWNLOAD_BYTES) {
+          out.hint = 'Attachments over 50 MB are not downloaded. Open it in Outlook to read it.';
+          return mailboxUntrusted(out);
+        }
+        let item: Awaited<ReturnType<typeof fetchItemAttachment>>;
+        try {
+          item = await fetchItemAttachment(client, path, { maxBytes: MAX_DOWNLOAD_BYTES });
+        } catch (e) {
+          if (currentCallSignal()?.aborted || isCredentialFailure(e) || !(e instanceof Error)) throw e;
+          out.hint =
+            e instanceof ItemTooLargeError
+              ? 'Attachments over 50 MB are not downloaded. Open it in Outlook to read it.'
+              : `This attached Outlook item (an email, event or contact) ${e.message.replace(/^attached Outlook item /, '')}. Open the parent message in Outlook to read it.`;
+          return mailboxUntrusted(out);
+        }
+        out.itemType = item.itemType;
+        out.format = item.format;
+        out.contentType = item.contentType;
+        const fileName = itemFileName(name, item.format);
+        const routes = deliveryRoutes(env);
+        const canHandOver = routes.store !== undefined || routes.diskDir !== undefined;
+        // iCalendar, vCard and JSON read as text. An email is a file to keep
+        // (it can carry its own attachments), so it is handed over when it can
+        // be, and read as text only when there is nowhere to hand it.
+        const asText = item.format !== 'eml' || !canHandOver;
+        if (asText && item.bytes.length <= MAX_INLINE_BYTES) {
+          out.inlined = true;
+          out.text = item.bytes.subarray(0, utf8Boundary(item.bytes, MAX_TEXT_BYTES)).toString('utf8');
+          if (item.bytes.length > MAX_TEXT_BYTES) out.textTruncated = true;
+          return mailboxUntrusted(out);
+        }
+        if (!canHandOver) {
+          out.hint = noRouteHint(routes, 'Content is not inlined above 5 MB.');
+          return mailboxUntrusted(out);
+        }
+        const delivered = await deliverFile({
+          bytes: new Uint8Array(item.bytes),
+          fileName,
+          mimeType: item.contentType,
+          store: routes.store ?? null,
+          keyPrefix: 'attachments',
+          inlineMaxBytes: MAX_INLINE_BYTES,
+          prefer: routes.store !== undefined ? 'auto' : 'disk',
+          ...(routes.diskDir !== undefined ? { disk: { dir: routes.diskDir, mode: 0o600 } } : {}),
+        });
+        recordDelivery(out, delivered);
+        const result = mailboxUntrusted(out);
+        return { ...result, content: [...result.content, ...delivered.content] };
       }
       if (kind === 'reference') {
         out.hint =

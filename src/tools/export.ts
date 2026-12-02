@@ -77,6 +77,7 @@ import { addr, addrs, type OutlookEvent, type OutlookMessage, type Recipient } f
 import { decodeFrom, encodeFrom, fromPage, fromQuery, type FromPosition } from './_paging.js';
 import { ATTACHMENT_META_SELECT, attachmentKind, base64DecodedLength, type OutlookAttachment } from './mail.js';
 import { readBody } from './_body.js';
+import { fetchItemAttachment, itemFileName, ItemTooLargeError } from './_itemattach.js';
 import { mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
 
 const SERVER_NAME = 'office-outlook-mcp';
@@ -328,6 +329,10 @@ interface AttachmentEntry {
   size?: number;
   is_inline?: boolean;
   kind?: string;
+  /** An attached Outlook item: what it is (`message`, `event`, `contact`, `item`). */
+  item_type?: string;
+  /** An attached Outlook item: the form it was saved in (`eml`, `ics`, `vcf`, or `json` when its raw content could not be had). */
+  format?: string;
   /** Relative to the export root: `attachments/<short id>/<name>`. */
   path?: string;
   skipped?: string;
@@ -630,10 +635,6 @@ async function fetchAttachments(run: AttachmentRun, base: string, recordId: stri
       entry.skipped = why;
       result.skipped++;
     };
-    if (kind === 'item') {
-      skip('attached Outlook item (an email, event or contact), not a file');
-      continue;
-    }
     if (kind === 'reference') {
       skip('link to a cloud file (OneDrive/SharePoint); no bytes are stored in the item');
       continue;
@@ -644,6 +645,27 @@ async function fetchAttachments(run: AttachmentRun, base: string, recordId: stri
     }
     if (!meta.Id) {
       skip('download failed: Outlook listed it without an id');
+      continue;
+    }
+    if (kind === 'item') {
+      // An attached email, event or contact: its MIME / iCalendar / vCard
+      // (or, failing that, its JSON), named from its subject. An attached
+      // email's own attachments stay inside the .eml.
+      const id = meta.Id;
+      try {
+        const item = await fetchItemAttachment(client, `${base}/attachments/${encodeURIComponent(id)}`, {
+          maxBytes: MAX_ATTACHMENT_BYTES,
+          call: guard,
+          isFatal: (e) => e instanceof ExportStopped || isCredentialFailure(e),
+        });
+        entry.item_type = item.itemType;
+        entry.format = item.format;
+        const name = uniqueName(sanitizeExportFileName(itemFileName(meta.Name, item.format)), used);
+        result.pending.push({ entry, relPath: `${dir}/${name}`, bytes: item.bytes, contentType: item.contentType });
+      } catch (e) {
+        if (e instanceof ExportStopped || isCredentialFailure(e)) throw e;
+        skip(e instanceof ItemTooLargeError ? 'too large (over the 50 MB cap)' : `download failed: ${short(e)}`);
+      }
       continue;
     }
     let full: OutlookAttachment;
@@ -1007,7 +1029,7 @@ const RESUME_DESCRIPTION =
   'Each call stops at `max_items` or `budget_seconds`; when `has_more` is true pass `cursor` back unchanged to continue the SAME export (the next part file lands beside the first). ' +
   'A rejected credential or persistent rate limit mid-export keeps what was written and returns the cursor: re-authenticate, then resume. ';
 const ATTACHMENTS_DESCRIPTION =
-  'With attachments:true, file attachments (up to 50 MB each) are saved under attachments/<id>/ and each record lists its attachments with the relative `path`, or `skipped` and why (attached Outlook items, cloud-file links, oversize files, failed downloads). ';
+  'With attachments:true, attachments (up to 50 MB each) are saved under attachments/<id>/ — files as they are; an attached Outlook item as <subject>.eml (an email, its MIME, its own attachments inside), .ics (an event) or .vcf (a contact), or as .json when Outlook gives neither — and each record lists its attachments with the relative `path`, or `skipped` and why (cloud-file links, oversize files, failed downloads). ';
 
 const MESSAGES_DESCRIPTION =
   'Bulk-export mail to files — thousands of messages without their text entering this conversation. ' +

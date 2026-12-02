@@ -252,6 +252,34 @@ export class OutlookClient {
   }
 
   /**
+   * GET a path's raw body — the `/$value` of an attached Outlook item, whose
+   * answer is MIME (an email), iCalendar (an event) or vCard (a contact), not
+   * JSON. The body is refused past `maxBytes` (an error of kind `too_large`).
+   *
+   * Microsoft documents `/$value` on an item attachment for Graph v1.0 and
+   * Outlook REST beta; v2.0 does not document it. So, like
+   * `createAttachmentUploadSession`, v2.0 is tried first and the `beta`
+   * sibling is asked when v2.0 does not know the route (400 / 404 / 405).
+   */
+  async getRaw(
+    path: string,
+    opts: { maxBytes: number },
+  ): Promise<{ bytes: Uint8Array; contentType: string | null; api: 'v2.0' | 'beta' }> {
+    this.#requireConfigured();
+    const req = { headers: { Accept: '*/*' }, maxBytes: opts.maxBytes };
+    try {
+      const r = await this.#client().fetchRaw('GET', path, req);
+      return { bytes: r.bytes, contentType: r.contentType, api: 'v2.0' };
+    } catch (e) {
+      const status = errorStatusOf(e);
+      const beta = this.#betaClient();
+      if (!beta || (status !== 400 && status !== 404 && status !== 405)) throw e;
+      const r = await beta.fetchRaw('GET', path, req);
+      return { bytes: r.bytes, contentType: r.contentType, api: 'beta' };
+    }
+  }
+
+  /**
    * POST a read-only query — `findmeetingtimes`, `getschedule` — that changes
    * nothing in the mailbox. Kept apart from `write` so a reader can tell the
    * two apart at the call site, and because these take `Prefer` (notably
