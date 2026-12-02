@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.13.0...v0.14.0) (2026-12-02)
+
+
+### Features
+
+* **mail:** attach files when sending, drafting and replying ([#141](https://github.com/chrischall/office-outlook-mcp/issues/141)) ([5b19a45](https://github.com/chrischall/office-outlook-mcp/commit/5b19a45d0fa8e937528ffe29b559572d051bb808))
+
+
+### Bug Fixes
+
+* **deps:** patch uuid and cross-spawn security advisories ([#144](https://github.com/chrischall/office-outlook-mcp/issues/144)) ([dd9c249](https://github.com/chrischall/office-outlook-mcp/commit/dd9c249ba442fb2d96facc96763ebac0175ee614))
+* **drafts:** say when a draft's attachments could not be listed before sending it ([#146](https://github.com/chrischall/office-outlook-mcp/issues/146)) ([6e49633](https://github.com/chrischall/office-outlook-mcp/commit/6e49633efef799c8608f6b79b5af6926272ec28a))
+* **export:** save attached emails, events and contacts instead of skipping them ([#145](https://github.com/chrischall/office-outlook-mcp/issues/145)) ([0b4beb2](https://github.com/chrischall/office-outlook-mcp/commit/0b4beb2f1bf36eb02ccc3c0e75410ac013b12aa1))
+
 ## [0.13.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.12.0...v0.13.0) (2026-11-12)
 
 
