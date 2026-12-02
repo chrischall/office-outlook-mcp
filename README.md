@@ -383,9 +383,13 @@ are, their sizes, the record and attachment counts, the date span, and
 - **Attachments:** with `attachments: true`, each file attachment of up to
   50 MB is saved as `attachments/<short id>/<name>` (the name sanitized), and
   the record lists its attachments, each with its relative `path`, or with
-  `skipped` and the reason. Attached Outlook items (a forwarded email or
-  event), cloud-file links (OneDrive/SharePoint), larger files and failed
-  downloads are skipped. One bad attachment never fails the export.
+  `skipped` and the reason. An attached Outlook item is saved too, named from
+  its subject: a forwarded email as `<subject>.eml` (its MIME, with its own
+  attachments inside it), an event as `.ics`, a contact as `.vcf`, or the
+  item as `.json` when Outlook will not give that form; its entry says
+  `item_type` and `format`. Cloud-file links (OneDrive/SharePoint), larger
+  files and failed downloads are skipped. One bad attachment never fails the
+  export.
 - **Resuming:** each call stops at `max_items` or `budget_seconds`, whichever
   comes first. While `has_more` is true, pass `cursor` back unchanged. The
   next call continues the same export as `part-0002`, `part-0003` and so on.

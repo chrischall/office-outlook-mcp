@@ -11,8 +11,11 @@ import type { OutlookClient } from '../src/client.js';
 
 /**
  * `attachments: true` on both export tools: file attachments are saved beside
- * the records, item/reference attachments and failures are recorded as
- * skipped, and nothing about one attachment fails the export. Synthetic bytes.
+ * the records, reference attachments and failures are recorded as skipped,
+ * and nothing about one attachment fails the export. Synthetic bytes. (The
+ * item attachment a4 here has neither raw content nor an expandable Item in
+ * this stub, so it is a real failure; saved items are covered in
+ * export-item-attachments.test.ts.)
  */
 
 const FILE = '#Microsoft.OutlookServices.FileAttachment';
@@ -77,7 +80,11 @@ function stub() {
     }
     return { value: MAILBOX };
   });
-  return { client: { get, getAbsolute: vi.fn(), write: vi.fn() } as unknown as OutlookClient, calls, get };
+  // An attached item's raw content fails here too (see a4).
+  const getRaw = vi.fn(async () => {
+    throw Object.assign(new Error('Outlook 500 on $value'), { status: 500 });
+  });
+  return { client: { get, getRaw, getAbsolute: vi.fn(), write: vi.fn() } as unknown as OutlookClient, calls, get };
 }
 
 type Result = {
@@ -141,7 +148,7 @@ describe('export attachments', () => {
     expect(readFileSync(join(out.location, saved[1].path!), 'utf8')).toBe('second');
 
     const skipped = Object.fromEntries(list.filter((a) => a.skipped).map((a) => [a.id, a.skipped!]));
-    expect(skipped.a4).toMatch(/item/i);
+    expect(skipped.a4).toMatch(/download failed: attached Outlook item could not be saved/i);
     expect(skipped.a5).toMatch(/link|reference|cloud/i);
     expect(skipped.a6).toMatch(/too large|50 MB/i);
     expect(skipped.a7).toMatch(/failed/i);

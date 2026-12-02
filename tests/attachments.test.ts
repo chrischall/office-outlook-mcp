@@ -177,7 +177,6 @@ describe('outlook_get_attachment', () => {
   });
 
   it.each([
-    ['#Microsoft.OutlookServices.ItemAttachment', 'item', /attached Outlook item/i],
     ['#Microsoft.OutlookServices.ReferenceAttachment', 'reference', /link/i],
   ])('explains why a %s has no bytes', async (type, kind, why) => {
     const s = stub({ '@odata.type': type, Id: 'a/1', Name: 'Fwd thing', ContentType: null, Size: 99 });
@@ -398,5 +397,96 @@ describe('outlook_get_attachment — file delivery', () => {
       expect(out.hint).toMatch(/50 MB/);
       expect(puts).toHaveLength(0);
     });
+  });
+});
+
+/**
+ * An attached Outlook item (a forwarded email, event or contact) is no longer
+ * a dead end: its `/$value` (MIME / iCalendar / vCard) comes back like a file,
+ * as `<subject>.eml|.ics|.vcf`, or its JSON when that cannot be had.
+ * Fictional fixtures only.
+ */
+describe('outlook_get_attachment — attached Outlook items', () => {
+  const ITEM = '#Microsoft.OutlookServices.ItemAttachment';
+  const MIME = Buffer.from('From: Sample Sender <sender@example.test>\r\nSubject: Quarterly plan draft\r\n\r\nPlan body\r\n');
+  const ICS = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Team offsite\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n';
+  const VCF = 'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Sample Person\r\nEND:VCARD\r\n';
+
+  function itemStub(meta: Att, raw: { body: string | Buffer; type: string } | Error, item?: Att) {
+    const get = vi.fn(async (_p: string, o?: { query?: Record<string, unknown> }) => {
+      if (o?.query?.$expand !== undefined) {
+        if (!item) throw Object.assign(new Error('Outlook 503 on expand'), { status: 503 });
+        return { ...meta, Item: item };
+      }
+      return meta;
+    });
+    const getRaw = vi.fn(async (_p: string, _o?: { maxBytes: number }) => {
+      if (raw instanceof Error) throw raw;
+      return { bytes: new Uint8Array(Buffer.from(raw.body)), contentType: raw.type, api: 'v2.0' as const };
+    });
+    const client = { get, getRaw, write: vi.fn() } as unknown as OutlookClient;
+    return { client, get, getRaw };
+  }
+
+  type ItemOut = Out & { itemType?: string; format?: string };
+
+  it('saves an attached email as <subject>.eml with the exact MIME bytes', async () => {
+    const dir = join(home, 'out');
+    const s = itemStub({ '@odata.type': ITEM, Id: 'a/1', Name: 'Quarterly plan draft', ContentType: null, Size: 900 }, { body: MIME, type: 'message/rfc822' });
+    const out = parseToolResult<ItemOut>(await call(s.client, undefined, localEnv({ OUTLOOK_OUTPUT_DIR: dir })));
+    expect(out).toMatchObject({ kind: 'item', itemType: 'message', format: 'eml', contentType: 'message/rfc822', via: 'disk', inlined: false });
+    expect(out.path).toBe(join(dir, 'Quarterly plan draft.eml'));
+    expect(readFileSync(out.path!)).toEqual(MIME);
+    expect(s.getRaw.mock.calls[0][0]).toBe('/me/messages/m%201/attachments/a%2F1/$value');
+    expect(s.getRaw.mock.calls[0][1]).toEqual({ maxBytes: 50 * 1024 * 1024 });
+  });
+
+  it('with nowhere to save it, returns an attached email as text rather than nothing', async () => {
+    const s = itemStub({ '@odata.type': ITEM, Id: 'a/1', Name: 'Quarterly plan draft', Size: 900 }, { body: MIME, type: 'message/rfc822' });
+    const out = parseToolResult<ItemOut>(await call(s.client));
+    expect(out).toMatchObject({ itemType: 'message', format: 'eml', inlined: true });
+    expect(out.text).toBe(MIME.toString('utf8'));
+  });
+
+  it.each([
+    ['event', 'ics', ICS, 'text/calendar'],
+    ['contact', 'vcf', VCF, 'text/x-vcard'],
+  ])('returns an attached %s as its .%s text', async (itemType, format, body, type) => {
+    const s = itemStub({ '@odata.type': ITEM, Id: 'a/1', Name: 'Sample item', Size: 200 }, { body, type });
+    const out = parseToolResult<ItemOut>(await call(s.client));
+    expect(out).toMatchObject({ kind: 'item', itemType, format, inlined: true, text: body });
+  });
+
+  it('falls back to the item as JSON when its raw content cannot be had', async () => {
+    const item = { '@odata.type': '#Microsoft.OutlookServices.Event', Subject: 'Team offsite' };
+    const s = itemStub({ '@odata.type': ITEM, Id: 'a/1', Name: 'Team offsite', Size: 200 }, Object.assign(new Error('Outlook 500'), { status: 500 }), item);
+    const out = parseToolResult<ItemOut>(await call(s.client));
+    expect(out).toMatchObject({ itemType: 'event', format: 'json', contentType: 'application/json', inlined: true });
+    expect(JSON.parse(out.text!)).toEqual(item);
+  });
+
+  it('says why when neither form can be had', async () => {
+    const s = itemStub({ '@odata.type': ITEM, Id: 'a/1', Name: 'Broken', Size: 200 }, Object.assign(new Error('Outlook 500 on $value'), { status: 500 }));
+    const out = parseToolResult<ItemOut>(await call(s.client));
+    expect(out).toMatchObject({ kind: 'item', inlined: false });
+    expect(out.hint).toMatch(/could not be saved/i);
+    expect(out.hint).toMatch(/503/);
+  });
+
+  it('never downloads an item over 50 MB', async () => {
+    const s = itemStub({ '@odata.type': ITEM, Id: 'a/1', Name: 'Huge', Size: 60 * 1024 * 1024 }, new Error('not called'));
+    const out = parseToolResult<ItemOut>(await call(s.client));
+    expect(out.hint).toMatch(/50 MB/);
+    expect(s.getRaw).not.toHaveBeenCalled();
+  });
+
+  it('refuses a body over 50 MB that Outlook understated', async () => {
+    const s = itemStub(
+      { '@odata.type': ITEM, Id: 'a/1', Name: 'Understated', Size: 10 },
+      Object.assign(new Error('Outlook response too large'), { kind: 'too_large' }),
+    );
+    const out = parseToolResult<ItemOut>(await call(s.client));
+    expect(out.hint).toMatch(/50 MB/);
+    expect(s.get).toHaveBeenCalledTimes(1);
   });
 });

@@ -488,3 +488,41 @@ describe('attachment upload sessions', () => {
     await expect(g.putAttachmentChunk(UPLOAD, new Uint8Array([1]), 0, 2)).rejects.toMatchObject({ status: 500 });
   });
 });
+
+describe('raw downloads (getRaw)', () => {
+  const token = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.x`;
+  const mime = 'From: a@example.test\r\nSubject: Hello\r\n\r\nbody\r\n';
+
+  it('returns the exact bytes and content type of a GET, asking for any type', async () => {
+    const fetchImpl = vi.fn(async () => new Response(mime, { status: 200, headers: { 'content-type': 'message/rfc822' } }));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token }), fetchImpl });
+    const r = await c.getRaw('/me/messages/m%201/attachments/a1/$value', { maxBytes: 1000 });
+    expect(Buffer.from(r.bytes).toString('utf8')).toBe(mime);
+    expect(r).toMatchObject({ contentType: 'message/rfc822', api: 'v2.0' });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${DEFAULT_API_BASE}/me/messages/m%201/attachments/a1/$value`);
+    expect(new Headers(init.headers).get('accept')).toBe('*/*');
+  });
+
+  it('retries on the beta API when v2.0 does not know the route', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'RequestBroker--ParseUri' } }, 400))
+      .mockResolvedValueOnce(new Response(mime, { status: 200, headers: { 'content-type': 'message/rfc822' } }));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token }), fetchImpl });
+    const r = await c.getRaw('/me/messages/m1/attachments/a1/$value', { maxBytes: 1000 });
+    expect(r.api).toBe('beta');
+    expect(fetchImpl.mock.calls[1][0]).toBe('https://outlook.office.com/api/beta/me/messages/m1/attachments/a1/$value');
+  });
+
+  it('refuses a body over maxBytes, and does not retry other errors on beta', async () => {
+    const big = vi.fn(async () => new Response('x'.repeat(50), { status: 200, headers: { 'content-type': 'message/rfc822' } }));
+    const c = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token }), fetchImpl: big });
+    await expect(c.getRaw('/x/$value', { maxBytes: 10 })).rejects.toMatchObject({ kind: 'too_large' });
+
+    const denied = vi.fn(async () => jsonResponse({ error: { code: 'ErrorAccessDenied' } }, 403));
+    const d = new OutlookClient({ env: env({ OUTLOOK_ACCESS_TOKEN: token }), fetchImpl: denied });
+    await expect(d.getRaw('/x/$value', { maxBytes: 10 })).rejects.toMatchObject({ status: 403 });
+    expect(denied).toHaveBeenCalledTimes(1);
+  });
+});

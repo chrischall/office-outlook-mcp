@@ -208,6 +208,20 @@ optional in the result), and whether PidTagDeleteAfterSubmit is honoured on
 `/send`. The upload-session URL was accepted by the client's host check, so it
 is on an Outlook host.
 
+### Attached Outlook items (not yet exercised live)
+
+An `ItemAttachment` (a forwarded email, event or contact) has no
+`ContentBytes`. `outlook_export_messages` (with `attachments: true`) and
+`outlook_get_attachment` read it as follows; mocked tests only so far.
+
+| step | request |
+| --- | --- |
+| raw item | `GET …/attachments/{id}/$value` (`Accept: */*`, body capped at 50 MB) → MIME for an email (saved `.eml`), iCalendar for an event (`.ics`), vCard for a contact (`.vcf`). Documented for Graph v1.0 and Outlook REST **beta**, not v2.0, so the client tries v2.0 and on 400/404/405 retries on `/api/beta`. The format is taken from the Content-Type, or from the first bytes when it is generic |
+| fallback | `GET …/attachments/{id}?$expand=Microsoft.OutlookServices.ItemAttachment/Item` → the item's JSON, saved as `.json` |
+
+Still open: which API version answers `/$value`, and whether its bytes match
+an email saved by hand from Outlook (same sha256).
+
 ### Teams meetings (executed live 2026-10-08)
 
 Unlike the routes above, these were **round-tripped**, on two test events with
