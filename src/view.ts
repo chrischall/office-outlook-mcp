@@ -116,6 +116,11 @@ export interface OutlookEvent {
   IsAllDay?: boolean;
   IsCancelled?: boolean;
   ShowAs?: string;
+  IsReminderOn?: boolean;
+  ReminderMinutesBeforeStart?: number;
+  /** Normal, Personal, Private or Confidential. */
+  Sensitivity?: string;
+  Categories?: string[];
   /** Legacy; live Teams meetings carry it as "" (2026-10-08). */
   OnlineMeetingUrl?: string;
   IsOnlineMeeting?: boolean;
@@ -162,6 +167,11 @@ export function compactEvent(e: OutlookEvent): Record<string, unknown> {
     // A series master's pattern in plain words ("Every 2 weeks on Thursday, …").
     Recurrence: describeRecurrence(e.Recurrence),
     ShowAs: e.ShowAs,
+    IsReminderOn: e.IsReminderOn,
+    // The reminder time means nothing while the reminder is off.
+    ReminderMinutesBeforeStart: e.IsReminderOn === false ? undefined : e.ReminderMinutesBeforeStart,
+    Sensitivity: e.Sensitivity,
+    Categories: e.Categories?.length ? e.Categories : undefined,
   });
 }
 
