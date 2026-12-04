@@ -28,6 +28,14 @@ import {
   type InviteEvent,
 } from './_invite.js';
 import { mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
+import {
+  buildRecurrence,
+  describeRecurrence,
+  recurrenceInput,
+  sameRecurrence,
+  type OutlookRecurrence,
+  type StoredRecurrence,
+} from './_recurrence.js';
 import { composeBody, htmlAliasParam, resolveFormat, textAsHtml, writeFormatParam, type BodyFormat } from './_body.js';
 import {
   attachAndVerify,
@@ -99,10 +107,14 @@ interface StoredEvent {
   IsOnlineMeeting?: boolean;
   OnlineMeetingProvider?: string;
   OnlineMeeting?: { JoinUrl?: string } | null;
+  /** SingleInstance, Occurrence, Exception or SeriesMaster. */
+  Type?: string;
+  SeriesMasterId?: string;
+  Recurrence?: StoredRecurrence | null;
 }
 
 const EVENT_STATE_SELECT =
-  'Id,Subject,IsOrganizer,Start,End,Location,Attendees,IsOnlineMeeting,OnlineMeetingProvider,OnlineMeeting';
+  'Id,Subject,IsOrganizer,Start,End,Location,Attendees,IsOnlineMeeting,OnlineMeetingProvider,OnlineMeeting,Type,SeriesMasterId,Recurrence';
 
 function attendee(Address: string, Type: 'Required' | 'Optional'): Attendee {
   return { Type, EmailAddress: { Address } };
@@ -319,6 +331,7 @@ export const createEventInput = z.object({
   attendees: recipientList.describe('Required attendees\' email addresses'),
   optionalAttendees: recipientList.describe('Optional attendees\' email addresses'),
   teamsMeeting: teamsMeetingParam,
+  recurrence: recurrenceInput.optional(),
   confirmToken: confirmTokenParam,
 });
 
@@ -740,7 +753,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
     'outlook_create_event',
     {
       description:
-        'Create a calendar event or meeting. A Microsoft Teams meeting is attached by default (`teamsMeeting: false` to skip) and its join link is returned. `timeZone` takes a WINDOWS zone name such as "Eastern Standard Time", not an IANA name. Attendees are emailed an invitation. To pick a time first, use outlook_find_meeting_times: each suggestion it returns carries `createEventArgs` that can be passed here as-is (add `subject` if the search did not set one).' +
+        'Create a calendar event or meeting. A Microsoft Teams meeting is attached by default (`teamsMeeting: false` to skip) and its join link is returned. `timeZone` takes a WINDOWS zone name such as "Eastern Standard Time", not an IANA name. Attendees are emailed an invitation. To pick a time first, use outlook_find_meeting_times: each suggestion it returns carries `createEventArgs` that can be passed here as-is (add `subject` if the search did not set one). Pass `recurrence` to create a recurring series instead of one event — e.g. every other Thursday: { pattern: "weekly", interval: 2, daysOfWeek: ["thursday"] }, ending on `endDate`, after `occurrences`, or never; `start`/`end` are the FIRST meeting, and the series starts on that date. The confirmation spells the recurrence out in words.' +
         ' ' +
         CONFIRM_FLOW_SENTENCE +
         ' ' +
@@ -752,7 +765,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       inputSchema: createEventInput,
     },
     async (
-      { subject, start, end, timeZone, location, body, attendees, optionalAttendees, teamsMeeting, confirmToken },
+      { subject, start, end, timeZone, location, body, attendees, optionalAttendees, teamsMeeting, recurrence, confirmToken },
       ctx,
     ) => {
       const wantTeams = teamsMeeting !== false;
@@ -763,6 +776,8 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       // Falls back to UTC only when the mailbox itself declares no zone; a
       // failed lookup refuses rather than guessing.
       const tz = timeZone ?? (await mailboxTimeZone(client, { required: true })) ?? 'UTC';
+      const Recurrence = recurrence ? buildRecurrence(recurrence, start, tz) : undefined;
+      const repeats = describeRecurrence(Recurrence);
       const payload = {
         Subject: subject,
         Start: { DateTime: start, TimeZone: tz },
@@ -771,12 +786,18 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         ...(body ? { Body: { ContentType: 'Text', Content: body } } : {}),
         ...(allAttendees.length ? { Attendees: allAttendees } : {}),
         ...(wantTeams ? TEAMS : {}),
+        ...(Recurrence ? { Recurrence } : {}),
       };
       const gate = await confirmWrite(ctx, {
         tool: 'outlook_create_event',
         action: 'calendar.create_event',
-        message: 'Review and confirm this event (attendees are emailed an invitation):',
-        summary: `Create ${wantTeams ? 'Teams meeting' : 'event'} "${subject}" ${start} to ${end} (${tz})`,
+        message: repeats
+          ? 'Review and confirm this recurring series (attendees are emailed an invitation to the whole series):'
+          : 'Review and confirm this event (attendees are emailed an invitation):',
+        summary:
+          `Create ${repeats ? 'recurring ' : ''}${wantTeams ? 'Teams meeting' : 'event'} "${subject}" ${start} to ${end} (${tz})` +
+          (repeats ? `, repeating: ${repeats}` : ''),
+        ...(repeats ? { preview: { recurrence: repeats } } : {}),
         // One signed-in mailbox per server process.
         account: undefined,
         request: { method: 'POST', path: '/me/events', body: payload },
@@ -803,6 +824,9 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         Id: created?.Id,
         WebLink: created?.WebLink,
         TimeZone: tz,
+        ...(Recurrence
+          ? { Type: created?.Type ?? 'SeriesMaster', Recurrence: describeRecurrence(created?.Recurrence) ?? repeats }
+          : {}),
         ...(joinUrl ? { JoinUrl: joinUrl } : {}),
         ...(wantTeams && !joinUrl
           ? { warning: 'The event was created, but Outlook returned no Teams join link.' }
@@ -815,7 +839,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
     'outlook_update_event',
     {
       description:
-        'Update a meeting you organize: retitle, move, relocate, edit the description, or add/remove attendees. Moving only `start` keeps the meeting\'s length. It does not add a Microsoft Teams meeting unless you pass `teamsMeeting: true` (on an event that lacks one). Attendees are sent an updated invitation. Only the organizer can update a meeting — an attendee\'s edit would change their own copy alone, so it is refused. The result is verified by re-reading the event.' +
+        'Update a meeting you organize: retitle, move, relocate, edit the description, or add/remove attendees. Moving only `start` keeps the meeting\'s length. It does not add a Microsoft Teams meeting unless you pass `teamsMeeting: true` (on an event that lacks one). Attendees are sent an updated invitation. Only the organizer can update a meeting — an attendee\'s edit would change their own copy alone, so it is refused. Pass `recurrence` (same shape as outlook_create_event\'s) with a SERIES MASTER\'s id to change the whole series\' pattern or end, or with a one-off event\'s id to make it recurring; an occurrence\'s id is refused (use its series master, `SeriesMasterId` in outlook_get_event view:"full"). The new recurrence replaces the old one and starts on the event\'s (new) start date. The result is verified by re-reading the event.' +
         ' ' +
         CONFIRM_FLOW_SENTENCE +
         ' ' +
@@ -840,6 +864,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         addOptionalAttendees: recipientList.describe('Optional attendees to add'),
         removeAttendees: recipientList.describe('Attendees to remove'),
         teamsMeeting: addTeamsMeetingParam,
+        recurrence: recurrenceInput.optional(),
         confirmToken: confirmTokenParam,
       }),
     },
@@ -919,9 +944,29 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       const addTeams = args.teamsMeeting === true && !(current && isTeams(current));
       if (addTeams) Object.assign(payload, TEAMS);
 
+      let repeats: string | undefined;
+      if (args.recurrence) {
+        if (current?.Type === 'Occurrence' || current?.Type === 'Exception') {
+          throw new McpToolError('This is one occurrence of a series; a recurrence belongs to the series master.', {
+            hint: current.SeriesMasterId
+              ? `Pass the series master's id (${current.SeriesMasterId}) to change the whole series.`
+              : "Pass the series master's id (SeriesMasterId in outlook_get_event view:\"full\") to change the whole series.",
+          });
+        }
+        // The series starts with its first meeting: the new start if it moves,
+        // else the current one (read in `tz`).
+        const first = (payload.Start as { DateTime: string; TimeZone: string } | undefined) ?? {
+          DateTime: current?.Start?.DateTime ?? '',
+          TimeZone: tz,
+        };
+        const recurrence = buildRecurrence(args.recurrence, first.DateTime, first.TimeZone);
+        payload.Recurrence = recurrence;
+        repeats = describeRecurrence(recurrence);
+      }
+
       if (Object.keys(payload).length === 0) {
         throw new McpToolError('Nothing to update.', {
-          hint: 'Pass at least one of subject, start, end, location, body, attendee changes, or teamsMeeting: true.',
+          hint: 'Pass at least one of subject, start, end, location, body, attendee changes, recurrence, or teamsMeeting: true.',
         });
       }
 
@@ -934,6 +979,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         summary: `Update "${current?.Subject ?? args.id}": ${[
           Object.keys(payload).filter((k) => !(k in TEAMS)).join(', '),
           addTeams ? 'this will also make it a Microsoft Teams meeting' : '',
+          repeats ? `repeating: ${repeats}` : '',
         ]
           .filter((part) => part !== '')
           .join('; ')}`,
@@ -941,6 +987,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         account: undefined,
         target: args.id,
         request: { method: 'PATCH', path, body: payload },
+        ...(repeats ? { preview: { recurrence: repeats } } : {}),
         confirmToken: args.confirmToken,
       });
       if (gate) return gate;
@@ -967,6 +1014,9 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         const got = (after?.Attendees ?? []).map(lower).sort().join();
         if (want !== got) unchanged.push('Attendees');
       }
+      if (payload.Recurrence !== undefined && !sameRecurrence(payload.Recurrence as OutlookRecurrence, after?.Recurrence)) {
+        unchanged.push('Recurrence');
+      }
       const joinUrl = joinUrlOf(after);
       if (addTeams && !joinUrl) unchanged.push('Teams meeting');
 
@@ -974,6 +1024,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         updated: unchanged.length === 0,
         Id: after?.Id ?? args.id,
         changed: Object.keys(payload),
+        ...(repeats ? { Recurrence: describeRecurrence(after?.Recurrence) ?? repeats } : {}),
         ...(joinUrl ? { JoinUrl: joinUrl } : {}),
         ...(unchanged.length
           ? { warning: `Outlook accepted the update but these did not change: ${unchanged.join(', ')}.` }

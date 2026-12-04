@@ -244,6 +244,27 @@ no online meeting has `OnlineMeeting: {}`, `IsOnlineMeeting: false` and
 `IsOrganizer: false` marks a meeting someone else organizes. An attendee's
 PATCH would change only their own copy, so `outlook_update_event` refuses it.
 
+### Recurring series (NOT yet exercised live)
+
+`outlook_create_event` / `outlook_update_event` send `Recurrence` as Outlook
+REST v2.0's `PatternedRecurrence` — Graph's recurrence object in PascalCase,
+enum values included:
+
+```json
+"Recurrence": {
+  "Pattern": { "Type": "Weekly", "Interval": 2, "DaysOfWeek": ["Thursday"], "FirstDayOfWeek": "Sunday" },
+  "Range": { "Type": "NoEnd", "StartDate": "2026-12-10", "RecurrenceTimeZone": "Eastern Standard Time" }
+}
+```
+
+`Pattern.Type` is `Daily`, `Weekly`, `AbsoluteMonthly`, `RelativeMonthly`,
+`AbsoluteYearly` or `RelativeYearly` (+ `DayOfMonth`, `Month` 1-12, `Index`
+`First`…`Last` as each needs); `Range.Type` is `NoEnd`, `EndDate` (+
+`EndDate`) or `Numbered` (+ `NumberOfOccurrences`). A stored series master is
+read back with unused fields zero-filled and `EndDate: "0001-01-01"` on a
+`NoEnd` range. Shapes are from the documented API and mock tests only; the
+first live create should confirm them.
+
 ---
 
 ## Errors

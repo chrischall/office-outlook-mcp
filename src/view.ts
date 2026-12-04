@@ -11,6 +11,7 @@
  * "there was nothing there".
  */
 import { projectOrRaw } from '@chrischall/mcp-utils';
+import { describeRecurrence, type StoredRecurrence } from './tools/_recurrence.js';
 
 /** The `view` values every read tool accepts; `compact` is the default. */
 export const VIEWS = ['compact', 'full', 'raw'] as const;
@@ -131,6 +132,8 @@ export interface OutlookEvent {
   Type?: string;
   /** On an Occurrence or Exception: the Id of its series. */
   SeriesMasterId?: string;
+  /** On a SeriesMaster: the pattern and range. Null on everything else. */
+  Recurrence?: StoredRecurrence | null;
 }
 
 /**
@@ -156,6 +159,8 @@ export function compactEvent(e: OutlookEvent): Record<string, unknown> {
     MyResponse: e.ResponseStatus?.Response,
     ResponseRequested: e.ResponseRequested,
     Type: e.Type,
+    // A series master's pattern in plain words ("Every 2 weeks on Thursday, …").
+    Recurrence: describeRecurrence(e.Recurrence),
     ShowAs: e.ShowAs,
   });
 }
