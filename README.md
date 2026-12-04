@@ -184,7 +184,33 @@ series out ("Every 2 weeks on Thursday, from 2026-12-10, no end date") and its
 token is bound to the recurrence. `outlook_update_event` takes the same
 `recurrence` with a series master's id to change the pattern or end, or a
 one-off's id to make it recurring; an occurrence's id is refused.
-`outlook_get_event` returns a series master's `Recurrence` in those words. `outlook_respond_to_invite` accepts, tentatively accepts
+`outlook_get_event` returns a series master's `Recurrence` in those words.
+
+**Event settings** — `outlook_create_event` and `outlook_update_event` both take
+`showAs` (`free`, `workingElsewhere`, `tentative`, `busy` or `oof`; Outlook's
+default is busy), a reminder (`reminderMinutesBeforeStart`, 0 to 40320 — Outlook
+offers 0, 5, 15, 30, 60, 120, 720, 1440 and 10080 — which also turns the
+reminder on; `isReminderOn: false` turns it off, and passing both is refused),
+`isAllDay`, `sensitivity` (`normal`, `personal`, `private` — Outlook's lock icon —
+or `confidential`), `categories` (replaces the list) and `responseRequested`.
+`outlook_update_event` also takes `addCategories` / `removeCategories`, which
+edit the event's current categories (not together with `categories`). An
+all-day event runs midnight to midnight in the event's zone: with `isAllDay`,
+`start`/`end` may be dates (`2026-12-10`), a time other than midnight is
+refused, and `end` — the day after the last day — defaults to the next day.
+Making a timed event all day keeps its date; moving an all-day event keeps it
+all day and keeps its length; `isAllDay: false` on one needs new `start` and
+`end` times. With `recurrence` (create) or a series master's id (update) the
+settings apply to the whole series; on an occurrence's id they change that
+occurrence only. The confirmation lists each setting in words ("Show as:
+Free", "Reminder: 15 minutes before", "All day", "Private …", "Categories: X,
+Y") and its token is bound to them; the result reports what Outlook stored and
+warns about any setting that did not stick. `outlook_list_events` and
+`outlook_get_event` show `ShowAs`, `IsAllDay`, `IsReminderOn`,
+`ReminderMinutesBeforeStart` (while the reminder is on), `Sensitivity` and
+`Categories`.
+
+`outlook_respond_to_invite` accepts, tentatively accepts
 or declines an invite, by its message id or its event id.
 `outlook_delete_event` deletes an event you organize — one occurrence by the
 occurrence's id, or the whole series by its series master's id — and sends

@@ -265,6 +265,29 @@ read back with unused fields zero-filled and `EndDate: "0001-01-01"` on a
 `NoEnd` range. Shapes are from the documented API and mock tests only; the
 first live create should confirm them.
 
+### Event settings (NOT yet exercised live)
+
+`outlook_create_event` / `outlook_update_event` send these Event properties,
+all listed as writable in the archived Outlook REST v2.0 resource reference
+(PascalCase keys and enum values):
+
+| tool input | REST property | values |
+| --- | --- | --- |
+| `showAs` | `ShowAs` (FreeBusyStatus) | `Free`, `WorkingElsewhere`, `Tentative`, `Busy`, `Oof` |
+| `isReminderOn` | `IsReminderOn` | boolean |
+| `reminderMinutesBeforeStart` | `ReminderMinutesBeforeStart` | Int32, 0–40320; sent with `IsReminderOn: true` |
+| `isAllDay` | `IsAllDay` | boolean; `Start`/`End` sent as `YYYY-MM-DDT00:00:00` in the event zone |
+| `sensitivity` | `Sensitivity` | `Normal`, `Personal`, `Private`, `Confidential` |
+| `categories` | `Categories` | string[] (PATCH replaces the list) |
+| `responseRequested` | `ResponseRequested` | boolean |
+
+`WorkingElsewhere` is in the v2.0 reference's FreeBusyStatus but has not been
+written live. Graph's `hideAttendees` is NOT in the v2.0 Event reference, so
+it is not offered. On a series master these apply to every occurrence; on an
+occurrence they make it an exception. All shapes are mock-tested only; the
+first live write should confirm them (`IsAllDay` especially: Outlook refuses
+an all-day event whose start/end are not midnight).
+
 ---
 
 ## Errors
