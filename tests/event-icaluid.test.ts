@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { createTestHarness } from '@chrischall/mcp-utils/test';
+import type { McpServer } from '@modelcontextprotocol/server';
+import { registerCalendarTools } from '../src/tools/calendar.js';
+import type { OutlookClient } from '../src/client.js';
 import { compactEvent, detailedEvent, fullEvent } from '../src/view.js';
 
 /**
@@ -23,9 +26,23 @@ describe('events carry the ids that find their Teams meeting chat', () => {
     expect(v).not.toHaveProperty('JoinUrl');
   });
 
-  it('outlook_list_events selects ICalUId', () => {
-    const src = readFileSync(new URL('../src/tools/calendar.ts', import.meta.url), 'utf8');
-    expect(src).toMatch(/iCalUId/);
+  it("outlook_list_events asks Outlook for iCalUId, in Outlook's own casing", async () => {
+    const client = {
+      get: vi.fn(async (path: string) =>
+        path.includes('MailboxSettings') ? { TimeZone: 'Eastern Standard Time' } : { value: [] },
+      ),
+    } as unknown as OutlookClient;
+    const h = await createTestHarness((s: McpServer) => registerCalendarTools(s, client));
+    try {
+      await h.callTool('outlook_list_events', { start: '2026-12-01', end: '2026-12-02' });
+    } finally {
+      await h.close();
+    }
+    const viewCall = (client.get as ReturnType<typeof vi.fn>).mock.calls.find((c: unknown[]) =>
+      String(c[0]).includes('/me/calendarview'),
+    );
+    const select = String((viewCall?.[1] as { query?: { $select?: string } })?.query?.$select).split(',');
+    expect(select).toContain('iCalUId');
   });
 });
 
