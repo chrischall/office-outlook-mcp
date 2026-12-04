@@ -167,7 +167,24 @@ attaches a Microsoft Teams meeting by default and returns its join link; pass
 people join a meeting unless asked: pass `teamsMeeting: true` to add a Teams
 meeting to an event that lacks one, and the confirmation says so in plain
 words. Only the organizer
-can update a meeting. `outlook_respond_to_invite` accepts, tentatively accepts
+can update a meeting.
+
+**Recurring events** — pass `recurrence` to `outlook_create_event` to create a
+series instead of one event; `start`/`end` are the first meeting. Every other
+Thursday is `{ pattern: "weekly", interval: 2, daysOfWeek: ["thursday"] }`.
+`pattern` is `daily`, `weekly` (needs `daysOfWeek`), `absoluteMonthly`
+(`dayOfMonth`), `relativeMonthly` (`daysOfWeek` + `index`, e.g. the second
+Thursday), `absoluteYearly` (`month` + `dayOfMonth`) or `relativeYearly`
+(`month` + `daysOfWeek` + `index`); `interval` defaults to 1. The series ends
+on `endDate`, after `occurrences`, or never when neither is given (not both).
+It starts on the event's start date: a `startDate` that differs is refused
+rather than reconciled, as is a weekly or absolute pattern the first meeting
+does not fall on (Outlook would silently move it). The confirmation spells the
+series out ("Every 2 weeks on Thursday, from 2026-12-10, no end date") and its
+token is bound to the recurrence. `outlook_update_event` takes the same
+`recurrence` with a series master's id to change the pattern or end, or a
+one-off's id to make it recurring; an occurrence's id is refused.
+`outlook_get_event` returns a series master's `Recurrence` in those words. `outlook_respond_to_invite` accepts, tentatively accepts
 or declines an invite, by its message id or its event id.
 `outlook_delete_event` deletes an event you organize — one occurrence by the
 occurrence's id, or the whole series by its series master's id — and sends
@@ -176,6 +193,8 @@ you at declining instead. `outlook_list_events` and `outlook_get_event` show
 what that decision needs in every view: `MyResponse`, `ResponseRequested`,
 `IsOrganizer`, `IsCancelled`, `Type` (SingleInstance, Occurrence, Exception or
 SeriesMaster), `ShowAs` and `IsAllDay`, plus `SeriesMasterId` in the full view.
+`outlook_get_event` on a series master adds `Recurrence` in plain words; the
+list shows expanded occurrences, which carry none.
 
 **Rules and automatic replies** — `outlook_list_rules` shows inbox rules in the
 order Outlook applies them. `outlook_create_rule` needs at least one condition
