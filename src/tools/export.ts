@@ -73,7 +73,7 @@ import {
 import { isCredentialFailure, type OutlookClient, type QueryParams } from '../client.js';
 import { workMeta } from './_hints.js';
 import { mailboxTimeZone } from '../timezone.js';
-import { addr, addrs, type OutlookEvent, type OutlookMessage, type Recipient } from '../view.js';
+import { addr, addrs, icalUidOf, type OutlookEvent, type OutlookMessage, type Recipient } from '../view.js';
 import { decodeFrom, encodeFrom, fromPage, fromQuery, type FromPosition } from './_paging.js';
 import { ATTACHMENT_META_SELECT, attachmentKind, base64DecodedLength, type OutlookAttachment } from './mail.js';
 import { readBody } from './_body.js';
@@ -140,7 +140,7 @@ const MAIL_SELECT = [
 /** Every field an event export keeps (Attendees and the full plain-text Body included). */
 const EVENT_SELECT = [
   'Id',
-  'ICalUId',
+  'iCalUId',
   'SeriesMasterId',
   'Type',
   'Subject',
@@ -178,7 +178,6 @@ interface ExportMessage extends OutlookMessage {
 }
 
 interface ExportEvent extends OutlookEvent {
-  ICalUId?: string;
   Importance?: string;
   Sensitivity?: string;
   Categories?: string[];
@@ -380,7 +379,7 @@ function eventRecord(e: ExportEvent, calendar: string, markdown = false): Record
   const joinUrl = e.OnlineMeeting?.JoinUrl || e.OnlineMeetingUrl || undefined;
   return {
     id: e.Id,
-    ical_uid: e.ICalUId,
+    ical_uid: icalUidOf(e),
     type: e.Type,
     series_master_id: e.SeriesMasterId,
     calendar,

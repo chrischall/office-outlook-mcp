@@ -20,7 +20,9 @@ const EVENT_SELECT =
   // The decision fields (see compactEvent): your response, organizer or not, series or one-off.
   'IsOrganizer,ResponseStatus,ResponseRequested,Type,SeriesMasterId,' +
   // How it alerts and who may see it.
-  'IsReminderOn,ReminderMinutesBeforeStart,Sensitivity,Categories';
+  'IsReminderOn,ReminderMinutesBeforeStart,Sensitivity,Categories,' +
+  // The id a Teams meeting chat is matched on. Outlook answers it as `iCalUId`.
+  'iCalUId';
 
 /**
  * An Outlook `DateTimeTimeZone` for a caller-supplied time.
