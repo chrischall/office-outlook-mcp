@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.14.0...v0.15.0) (2026-12-04)
+
+
+### Features
+
+* **calendar:** create recurring events with a recurrence parameter ([#148](https://github.com/chrischall/office-outlook-mcp/issues/148)) ([298ef6d](https://github.com/chrischall/office-outlook-mcp/commit/298ef6df6cc1a9b8a3766b5b78b01d88fb98643d))
+
 ## [0.14.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.13.0...v0.14.0) (2026-12-02)
 
 
