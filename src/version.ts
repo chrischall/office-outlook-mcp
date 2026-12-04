@@ -11,4 +11,4 @@
  */
 export const PACKAGE_NAME = 'office-outlook-mcp';
 
-export const VERSION = '0.14.0'; // x-release-please-version
+export const VERSION = '0.15.0'; // x-release-please-version
