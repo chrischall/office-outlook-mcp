@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.15.0...v0.16.0) (2026-12-04)
+
+
+### Features
+
+* **calendar:** set show-as, reminders, all-day, privacy and categories on events ([#150](https://github.com/chrischall/office-outlook-mcp/issues/150)) ([0c2330c](https://github.com/chrischall/office-outlook-mcp/commit/0c2330cd2dd6e76e8c8a7b855a2242b2109ae5ab))
+
+
+### Bug Fixes
+
+* **calendar:** return each event's iCalUId, which the export silently dropped ([#152](https://github.com/chrischall/office-outlook-mcp/issues/152)) ([16e745f](https://github.com/chrischall/office-outlook-mcp/commit/16e745fecf1a25514affd2ad466eb4b5b97e220e))
+
 ## [0.15.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.14.0...v0.15.0) (2026-12-04)
 
 
