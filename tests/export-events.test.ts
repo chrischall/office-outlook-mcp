@@ -18,7 +18,7 @@ const ZONE = 'Eastern Standard Time';
 
 const ev = (n: number) => ({
   Id: `ev-${n}`,
-  ICalUId: `uid-${n}`,
+  iCalUId: `uid-${n}`, // Outlook's own casing (live 2026-12-04), not PascalCase
   Type: n === 2 ? 'Occurrence' : 'SingleInstance',
   ...(n === 2 ? { SeriesMasterId: 'series-1' } : {}),
   Subject: `Meeting ${n}`,
@@ -131,7 +131,7 @@ describe('outlook_export_events', () => {
     expect(q.startDateTime).toBe('2026-03-01T00:00:00Z');
     expect(q.endDateTime).toBe('2026-04-01T00:00:00Z');
     expect(q.$orderby).toBe('Start/DateTime');
-    for (const f of ['Attendees', 'Body', 'Organizer', 'ICalUId', 'SeriesMasterId', 'HasAttachments']) {
+    for (const f of ['Attendees', 'Body', 'Organizer', 'iCalUId', 'SeriesMasterId', 'HasAttachments']) {
       expect(String(q.$select).split(',')).toContain(f);
     }
     // Later pages follow the nextLink, keeping the zone and text bodies.

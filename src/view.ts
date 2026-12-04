@@ -137,6 +137,14 @@ export interface OutlookEvent {
   Type?: string;
   /** On an Occurrence or Exception: the Id of its series. */
   SeriesMasterId?: string;
+  /**
+   * The id shared by every copy of this meeting (organizer's and attendees'),
+   * the Outlook GlobalObjectId in hex — what a Teams meeting chat records as
+   * its meeting's `iCalUid`. Outlook REST sends it as `iCalUId` (lower-case i,
+   * unlike its neighbours; live 2026-12-04); `ICalUId` is read too.
+   */
+  iCalUId?: string;
+  ICalUId?: string;
   /** On a SeriesMaster: the pattern and range. Null on everything else. */
   Recurrence?: StoredRecurrence | null;
 }
@@ -172,6 +180,8 @@ export function compactEvent(e: OutlookEvent): Record<string, unknown> {
     ReminderMinutesBeforeStart: e.IsReminderOn === false ? undefined : e.ReminderMinutesBeforeStart,
     Sensitivity: e.Sensitivity,
     Categories: e.Categories?.length ? e.Categories : undefined,
+    // What a Teams meeting chat is matched on (teams_find_meeting_chat).
+    ICalUId: icalUidOf(e),
   });
 }
 
@@ -191,7 +201,17 @@ export function eventAttendees(e: OutlookEvent): Record<string, unknown>[] | und
  * in its compact view, as its description promises.
  */
 export function detailedEvent(e: OutlookEvent): Record<string, unknown> {
-  return pruned({ ...compactEvent(e), Attendees: eventAttendees(e) });
+  return pruned({ ...compactEvent(e), Attendees: eventAttendees(e), JoinUrl: joinUrlOf(e) });
+}
+
+/** The event's iCalUId, in whichever casing Outlook sent it. */
+export function icalUidOf(e: OutlookEvent): string | undefined {
+  return e.iCalUId || e.ICalUId || undefined;
+}
+
+/** The Teams join link: under OnlineMeeting; OnlineMeetingUrl is empty on every live Teams meeting checked. */
+export function joinUrlOf(e: OutlookEvent): string | undefined {
+  return e.OnlineMeeting?.JoinUrl || e.OnlineMeetingUrl || undefined;
 }
 
 export function fullEvent(e: OutlookEvent): Record<string, unknown> {
@@ -199,9 +219,7 @@ export function fullEvent(e: OutlookEvent): Record<string, unknown> {
     ...compactEvent(e),
     SeriesMasterId: e.SeriesMasterId,
     Attendees: eventAttendees(e),
-    // The Teams link lives under OnlineMeeting; OnlineMeetingUrl is empty on
-    // every live Teams meeting checked.
-    JoinUrl: e.OnlineMeeting?.JoinUrl || e.OnlineMeetingUrl || undefined,
+    JoinUrl: joinUrlOf(e),
     // Kept beside JoinUrl so a consumer of the old field still finds it.
     OnlineMeetingUrl: e.OnlineMeetingUrl || undefined,
     Preview: e.BodyPreview?.trim() || undefined,

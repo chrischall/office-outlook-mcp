@@ -221,6 +221,10 @@ what that decision needs in every view: `MyResponse`, `ResponseRequested`,
 SeriesMaster), `ShowAs` and `IsAllDay`, plus `SeriesMasterId` in the full view.
 `outlook_get_event` on a series master adds `Recurrence` in plain words; the
 list shows expanded occurrences, which carry none.
+Every view also carries `ICalUId` (the meeting's id, shared by the organizer's
+and every attendee's copy) and `outlook_get_event` its Teams `JoinUrl` — what
+the Teams MCP's `teams_find_meeting_chat` matches an event to its meeting chat
+on. The event export's `ical_uid` is filled from the same field.
 
 **Rules and automatic replies** — `outlook_list_rules` shows inbox rules in the
 order Outlook applies them. `outlook_create_rule` needs at least one condition
