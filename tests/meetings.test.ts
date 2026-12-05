@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { callConfirmed, createTestHarness, parseToolResult } from '@chrischall/mcp-utils/test';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerWriteTools } from '../src/tools/writes.js';
 import { fullEvent } from '../src/view.js';
@@ -70,11 +70,6 @@ async function harness(client: OutlookClient) {
   return createTestHarness((s: McpServer) => registerWriteTools(s, client));
 }
 
-async function confirmed(h: TestHarness, name: string, args: Record<string, unknown>) {
-  const first = parseToolResult<{ confirmToken?: string }>(await h.callTool(name, args));
-  return h.callTool(name, { ...args, confirmToken: first.confirmToken });
-}
-
 const writes = <T extends { method: string }>(calls: T[]): T[] => calls.filter((c) => c.method !== 'GET');
 
 describe('outlook_create_event Teams meetings', () => {
@@ -89,7 +84,7 @@ describe('outlook_create_event Teams meetings', () => {
   it('attaches a Teams meeting by default and marks optional attendees', async () => {
     const { client, calls } = stub(baseEvent());
     const h = await harness(client);
-    await confirmed(h, 'outlook_create_event', args);
+    await callConfirmed(h, 'outlook_create_event', args);
     const post = writes(calls)[0];
     expect(post.path).toBe('/me/events');
     expect(post.body).toMatchObject({
@@ -106,7 +101,7 @@ describe('outlook_create_event Teams meetings', () => {
   it('leaves Teams off only when asked', async () => {
     const { client, calls } = stub(baseEvent(), { created: { OnlineMeeting: {} } });
     const h = await harness(client);
-    const res = parseToolResult<Ev>(await confirmed(h, 'outlook_create_event', { ...args, teamsMeeting: false }));
+    const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_create_event', { ...args, teamsMeeting: false }));
     expect(writes(calls)[0].body).not.toHaveProperty('IsOnlineMeeting');
     expect(res).not.toHaveProperty('warning');
     await h.close();
@@ -115,7 +110,7 @@ describe('outlook_create_event Teams meetings', () => {
   it('returns the Teams join link', async () => {
     const { client } = stub(baseEvent());
     const h = await harness(client);
-    const res = parseToolResult<Ev>(await confirmed(h, 'outlook_create_event', args));
+    const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_create_event', args));
     expect(res).toMatchObject({ created: true, Id: 'new-1', JoinUrl: JOIN });
     await h.close();
   });
@@ -124,7 +119,7 @@ describe('outlook_create_event Teams meetings', () => {
     // A 201 is not proof the Teams meeting was provisioned; the link is.
     const { client } = stub(baseEvent(), { created: { OnlineMeeting: {} } });
     const h = await harness(client);
-    const res = parseToolResult<Ev>(await confirmed(h, 'outlook_create_event', args));
+    const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_create_event', args));
     expect(res.created).toBe(true);
     expect(String(res.warning)).toMatch(/Teams/);
     await h.close();
@@ -167,7 +162,7 @@ describe('outlook_update_event', () => {
   it('keeps the duration when only the start moves', async () => {
     const { client, calls } = stub(baseEvent());
     const h = await harness(client);
-    await confirmed(h, 'outlook_update_event', { id: 'e1', start: '2026-10-13T15:00:00' });
+    await callConfirmed(h, 'outlook_update_event', { id: 'e1', start: '2026-10-13T15:00:00' });
     const patch = writes(calls)[0];
     expect(patch.method).toBe('PATCH');
     expect(patch.path).toBe('/me/events/e1');
@@ -181,7 +176,7 @@ describe('outlook_update_event', () => {
   it('adds and removes attendees against the current list, keeping their types', async () => {
     const { client, calls } = stub(baseEvent({ IsOnlineMeeting: true, OnlineMeetingProvider: 'TeamsForBusiness', OnlineMeeting: { JoinUrl: JOIN } }));
     const h = await harness(client);
-    await confirmed(h, 'outlook_update_event', {
+    await callConfirmed(h, 'outlook_update_event', {
       id: 'e1',
       addAttendees: ['c@x.test', 'A@X.test'],
       addOptionalAttendees: ['d@x.test'],
@@ -203,7 +198,7 @@ describe('outlook_update_event', () => {
     const h = await harness(client);
     const first = await h.callTool('outlook_update_event', { id: 'e1', subject: 'Renamed' });
     expect(JSON.stringify(first.content)).not.toMatch(/Teams meeting/);
-    const res = parseToolResult<Ev>(await confirmed(h, 'outlook_update_event', { id: 'e1', subject: 'Renamed' }));
+    const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_update_event', { id: 'e1', subject: 'Renamed' }));
     expect(writes(calls)[0].body).toEqual({ Subject: 'Renamed' });
     expect(res).toMatchObject({ updated: true });
     expect(res).not.toHaveProperty('warning');
@@ -216,7 +211,7 @@ describe('outlook_update_event', () => {
     const args = { id: 'e1', subject: 'Renamed', teamsMeeting: true };
     const first = await h.callTool('outlook_update_event', args);
     expect(JSON.stringify(first.content)).toMatch(/will also make it a Microsoft Teams meeting/);
-    const res = parseToolResult<Ev>(await confirmed(h, 'outlook_update_event', args));
+    const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_update_event', args));
     expect(writes(calls)[0].body).toMatchObject({
       Subject: 'Renamed',
       IsOnlineMeeting: true,
@@ -229,7 +224,7 @@ describe('outlook_update_event', () => {
   it('adds only the Teams meeting when that is the one change', async () => {
     const { client, calls } = stub(baseEvent());
     const h = await harness(client);
-    await confirmed(h, 'outlook_update_event', { id: 'e1', teamsMeeting: true });
+    await callConfirmed(h, 'outlook_update_event', { id: 'e1', teamsMeeting: true });
     expect(writes(calls)[0].body).toEqual({ IsOnlineMeeting: true, OnlineMeetingProvider: 'TeamsForBusiness' });
     await h.close();
   });
@@ -258,7 +253,7 @@ describe('outlook_update_event', () => {
     const { client, calls } = stub(baseEvent());
     const h = await harness(client);
     const res = parseToolResult<Ev>(
-      await confirmed(h, 'outlook_update_event', { id: 'e1', end: '2026-10-12T15:00:00Z' }),
+      await callConfirmed(h, 'outlook_update_event', { id: 'e1', end: '2026-10-12T15:00:00Z' }),
     );
     expect(writes(calls)[0].body).toMatchObject({
       End: { DateTime: '2026-10-12T15:00:00', TimeZone: 'UTC' },
@@ -297,7 +292,7 @@ describe('outlook_update_event', () => {
     const { client } = stub(baseEvent(), { persist: false });
     const h = await harness(client);
     const res = parseToolResult<Ev>(
-      await confirmed(h, 'outlook_update_event', { id: 'e1', subject: 'Renamed', teamsMeeting: true }),
+      await callConfirmed(h, 'outlook_update_event', { id: 'e1', subject: 'Renamed', teamsMeeting: true }),
     );
     expect(res.updated).toBe(false);
     expect(String(res.warning)).toMatch(/Subject/);

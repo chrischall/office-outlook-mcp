@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import { McpToolError, minifiedResult, resolveView, viewParam } from '@chrischall/mcp-utils';
-import { mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
+import { briefDate, briefLine, briefResult, briefViewParam, McpToolError, minifiedResult, resolveView, viewParam } from '@chrischall/mcp-utils';
+import { MAILBOX_WRITERS, mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
 import type { OutlookClient } from '../client.js';
-import { briefDate, briefLine, briefResult, briefViewParam, spaced, workMeta } from './_hints.js';
+import { BRIEF_UNTITLED, spaced, workMeta } from './_hints.js';
 import {
   compactEvent,
   detailedEvent,
@@ -92,7 +92,7 @@ function briefEvent(e: OutlookEvent): string {
     : response && response !== 'None'
       ? spaced(response)
       : 'scheduled';
-  return briefLine(e.Subject, briefDate(e.Start?.DateTime), status);
+  return briefLine({ title: e.Subject, date: briefDate(e.Start?.DateTime), status }, { untitled: BRIEF_UNTITLED });
 }
 
 const attendeeList = (what: string) =>
@@ -108,7 +108,7 @@ export function registerCalendarTools(server: McpServer, client: OutlookClient):
       annotations: { readOnlyHint: true, openWorldHint: true },
       _meta: workMeta('whats-on', { canonical: true, when: { start: 'start', end: 'end' }, aliases: ['calendar', 'meetings', 'schedule', 'agenda', 'appointments', 'work calendar'] }),
       inputSchema: z.object({
-        view: briefViewParam(VIEWS, 'A brief status is "cancelled" or your response (accepted, organizer, not responded, …).'),
+        view: briefViewParam(VIEWS, 'A brief status is "cancelled" or your response (accepted, organizer, not responded, …). A last line `-- more` means another page exists: re-ask without "brief" for its nextLink.'),
         start: z
           .string()
           .min(1)
@@ -141,7 +141,9 @@ export function registerCalendarTools(server: McpServer, client: OutlookClient):
           ...(zone ? { prefer: `outlook.timezone="${zone}"` } : {}),
         },
       );
-      if (view === 'brief') return briefResult((data?.value ?? []).map(briefEvent), Boolean(data?.['@odata.nextLink']));
+      if (view === 'brief') {
+        return briefResult((data?.value ?? []).map(briefEvent), { more: Boolean(data?.['@odata.nextLink']), whoWrote: MAILBOX_WRITERS });
+      }
       const v = resolveView(view, VIEWS);
       if (v === 'raw') return mailboxUntrusted(data);
       return mailboxUntrusted(

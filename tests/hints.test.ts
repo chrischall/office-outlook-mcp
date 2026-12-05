@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createTestHarness } from '@chrischall/mcp-utils/test';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+import { createTestHarness, expectMintHintContract, listRegisteredTools, mintHintReport } from '@chrischall/mcp-utils/test';
+import { registrars } from './_registrars.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerMailTools } from '../src/tools/mail.js';
 import { registerCalendarTools } from '../src/tools/calendar.js';
@@ -27,11 +32,6 @@ type Listed = {
   _meta?: { mint?: Record<string, unknown> };
 };
 
-const DOMAINS = ['school', 'home', 'work', 'family', 'health', 'money', 'travel', 'food'];
-const INTENTS = ['whats-new', 'whats-due', 'whats-on', 'lookup', 'turn-on-off', 'send', 'change', 'other'];
-const KEYS = ['domain', 'intent', 'canonical', 'subject', 'when', 'aliases'];
-const CANONICAL_INTENTS = ['whats-new', 'whats-due', 'whats-on'];
-
 function harness(client: OutlookClient) {
   return createTestHarness((server: McpServer) => {
     registerMailTools(server, client);
@@ -50,10 +50,7 @@ function harness(client: OutlookClient) {
 }
 
 async function served(): Promise<Listed[]> {
-  const h = await harness({} as OutlookClient);
-  const { tools } = await h.client.listTools();
-  await h.close();
-  return tools as Listed[];
+  return (await listRegisteredTools(registrars())) as Listed[];
 }
 
 /** The intent every tool declares — this table is the assertion. */
@@ -104,70 +101,31 @@ const EXPECTED_INTENT: Record<string, string> = {
   outlook_upload_slots: 'other',
 };
 
+/** The intent table grouped by intent, as `mintHintReport(...).byIntent` reports it. */
+const EXPECTED_BY_INTENT: Record<string, string[]> = {};
+for (const [name, intent] of Object.entries(EXPECTED_INTENT).sort()) (EXPECTED_BY_INTENT[intent] ??= []).push(name);
+
 describe('_meta.mint on tools/list', () => {
   it('names every served tool, so a new tool cannot skip the decision', async () => {
     const names = (await served()).map((t) => t.name).filter((n) => n !== 'outlook_healthcheck');
     expect(names.sort()).toEqual(Object.keys(EXPECTED_INTENT).sort());
   });
 
-  it('every tool except the healthcheck carries domain work and its intent', async () => {
-    for (const t of await served()) {
-      if (t.name === 'outlook_healthcheck') {
-        expect(t._meta?.mint, t.name).toBeUndefined();
-        continue;
-      }
-      const m = t._meta?.mint;
-      expect(m, t.name).toBeDefined();
-      expect(m!.domain, t.name).toBe('work');
-      expect(m!.intent, t.name).toBe(EXPECTED_INTENT[t.name]);
-    }
-  });
-
-  it('every hint is shaped per the host contract', async () => {
-    for (const t of await served()) {
-      const m = t._meta?.mint;
-      if (!m) continue;
-      expect(Object.keys(m).filter((k) => !KEYS.includes(k)), t.name).toEqual([]);
-      expect(DOMAINS, t.name).toContain(m.domain);
-      expect(INTENTS, t.name).toContain(m.intent);
-      const props = t.inputSchema.properties ?? {};
-      if ('canonical' in m) {
-        expect(m.canonical, t.name).toBe(true);
-        expect(t.annotations?.readOnlyHint, t.name).toBe(true);
-        expect(CANONICAL_INTENTS, t.name).toContain(m.intent);
-      }
-      if ('subject' in m) expect(props, t.name).toHaveProperty(m.subject as string);
-      if ('when' in m) {
-        const when = m.when as Record<string, string>;
-        expect(Object.keys(when).sort(), t.name).toEqual(['end', 'start']);
-        expect(props, t.name).toHaveProperty(when.start);
-        expect(props, t.name).toHaveProperty(when.end);
-      }
-      if ('aliases' in m) {
-        const aliases = m.aliases as string[];
-        expect(aliases.length, t.name).toBeGreaterThan(0);
-        expect(aliases.length, t.name).toBeLessThanOrEqual(8);
-        for (const a of aliases) {
-          expect(a.length, t.name).toBeLessThanOrEqual(40);
-          expect(a, t.name).toBe(a.toLowerCase());
-          expect(a, t.name).not.toMatch(/^outlook_/);
-        }
-      }
-    }
+  it('every hint meets the host contract, in the work group, with the intent the table gives', async () => {
+    const tools = await served();
+    expectMintHintContract(tools, { prefix: 'outlook', domain: 'work' });
+    const byIntent = mintHintReport(tools, { prefix: 'outlook' }).byIntent;
+    for (const names of Object.values(byIntent)) names.sort();
+    expect(byIntent).toEqual(EXPECTED_BY_INTENT);
+    expect(tools.find((t) => t.name === 'outlook_healthcheck')?._meta?.mint).toBeUndefined();
   });
 
   it('marks one canonical read per intent: unread mail, the calendar view, tasks', async () => {
-    const canonical = (await served())
-      .filter((t) => t._meta?.mint?.canonical === true)
-      .map((t) => [t.name, t._meta!.mint!.intent]);
-    expect(canonical.sort()).toEqual([
-      ['outlook_list_events', 'whats-on'],
-      ['outlook_list_tasks', 'whats-due'],
-      ['outlook_list_unread_messages', 'whats-new'],
+    expect(mintHintReport(await served(), { prefix: 'outlook' }).canonical.sort()).toEqual([
+      'outlook_list_events',
+      'outlook_list_tasks',
+      'outlook_list_unread_messages',
     ]);
-    for (const intent of CANONICAL_INTENTS) {
-      expect(canonical.filter(([, i]) => i === intent).length, intent).toBeLessThanOrEqual(1);
-    }
   });
 
   it('every canonical read accepts view: brief; only the calendar takes a range; none names a subject', async () => {
@@ -183,8 +141,8 @@ describe('_meta.mint on tools/list', () => {
   });
 });
 
-/** A brief line: `title — <ISO date | no date> — <status>`, at most 120 chars. */
-const BRIEF = /^.+ — (\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?|no date) — .+$/;
+/** A brief line: `title — <YYYY-MM-DD | no date> — <status>`, at most 120 chars (the mcp-host contract). */
+const BRIEF = /^.+ — (\d{4}-\d{2}-\d{2}|no date) — .+$/;
 
 function expectBrief(text: string, count: number) {
   const lines = text.split('\n');
@@ -233,13 +191,15 @@ describe('view: brief on the canonical reads', () => {
     const res = await h.callTool('outlook_list_events', { start: '2026-11-05T00:00:00Z', end: '2026-11-07T00:00:00Z', view: 'brief' });
     await h.close();
     const lines = expectBrief(briefOf(res), 4);
-    expect(lines[0]).toBe('Weekly sync — 2026-11-05T09:00:00 — accepted');
-    expect(lines[1]).toBe('Design review — 2026-11-05T13:30:00 — cancelled');
-    expect(lines[2]).toMatch(/^Planning .*… — 2026-11-06T10:00:00 — not responded$/);
+    expect(lines[0]).toBe('Weekly sync — 2026-11-05 — accepted');
+    expect(lines[1]).toBe('Design review — 2026-11-05 — cancelled');
+    expect(lines[2]).toMatch(/^Planning .*… — 2026-11-06 — not responded$/);
     expect(lines[3]).toBe('Own hold — no date — organizer');
   });
 
   it('unread mail answers one line per message without fetching any body', async () => {
+    // A zoned instant is dated in the user's zone (MCP_USER_TZ), never UTC by accident.
+    vi.stubEnv('MCP_USER_TZ', 'UTC');
     const get = vi.fn(async () => ({
       value: [
         { Id: 'm1', Subject: 'Quarterly numbers', ReceivedDateTime: '2026-11-04T08:15:00Z', From: { EmailAddress: { Name: 'Sam Example', Address: 'sam@example.test' } } },
@@ -251,8 +211,8 @@ describe('view: brief on the canonical reads', () => {
     const res = await h.callTool('outlook_list_unread_messages', { view: 'brief' });
     await h.close();
     const lines = expectBrief(briefOf(res), 3);
-    expect(lines[0]).toBe('Sam Example: Quarterly numbers — 2026-11-04T08:15:00Z — unread');
-    expect(lines[1]).toBe('org@example.test: Offsite — 2026-11-04T07:00:00Z — meeting request');
+    expect(lines[0]).toBe('Sam Example: Quarterly numbers — 2026-11-04 — unread');
+    expect(lines[1]).toBe('org@example.test: Offsite — 2026-11-04 — meeting request');
     expect(lines[2]).toBe('Pat: line one line two — no date — unread');
     // The listing only: no per-message body or invite fetch.
     expect(get).toHaveBeenCalledTimes(1);
@@ -269,7 +229,7 @@ describe('view: brief on the canonical reads', () => {
     const res = await h.callTool('outlook_list_tasks', { view: 'brief' });
     await h.close();
     const lines = expectBrief(briefOf(res), 2);
-    expect(lines[0]).toBe('Submit expenses — 2026-11-07T00:00:00 — not started');
+    expect(lines[0]).toBe('Submit expenses — 2026-11-07 — not started');
     expect(lines[1]).toBe('Review draft — no date — completed');
   });
 
@@ -283,7 +243,7 @@ describe('view: brief on the canonical reads', () => {
     const events = briefOf(await h.callTool('outlook_list_events', { start: '2026-11-05T00:00:00Z', end: '2026-11-06T00:00:00Z', view: 'brief' }));
     const tasks = briefOf(await h.callTool('outlook_list_tasks', { view: 'brief' }));
     await h.close();
-    expect(expectBrief(events, 2)).toEqual(['Focus time — 2026-11-05T15:00:00 — scheduled', '(no subject) — no date — scheduled']);
+    expect(expectBrief(events, 2)).toEqual(['Focus time — 2026-11-05 — scheduled', '(no subject) — no date — scheduled']);
     expect(expectBrief(tasks, 1)).toEqual(['(no subject) — no date — no status']);
   });
 
@@ -368,7 +328,7 @@ describe('view: brief never silently drops a page', () => {
     const h = await harness({ get } as unknown as OutlookClient);
     const res = await h.callTool('outlook_list_events', { start: '2026-11-05T00:00:00Z', end: '2026-11-07T00:00:00Z', view: 'brief' });
     await h.close();
-    expect(briefOf(res).split('\n')).toEqual(['Weekly sync — 2026-11-05T09:00:00 — accepted', '-- more']);
+    expect(briefOf(res).split('\n')).toEqual(['Weekly sync — 2026-11-05 — accepted', '-- more']);
   });
 
   it('tasks append a `-- more` note when Outlook has another page', async () => {

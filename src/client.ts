@@ -15,6 +15,7 @@ import {
   parseBoolEnv,
   readEnvVar,
   type ApiClient,
+  messageOf,
 } from '@chrischall/mcp-utils';
 import { createCapturedTokenManager, type TokenManager } from '@chrischall/mcp-utils/session';
 import { createTokenCache, reportCacheWriteFailure } from './token-cache.js';
@@ -381,7 +382,7 @@ export class OutlookClient {
         signal: AbortSignal.timeout(60_000),
       });
     } catch (e) {
-      throw new McpToolError(`The attachment upload stopped at byte ${start} of ${total}: ${e instanceof Error ? e.message : String(e)}`, {
+      throw new McpToolError(`The attachment upload stopped at byte ${start} of ${total}: ${messageOf(e)}`, {
         hint: 'Nothing was sent. Check the draft in Drafts before trying again.',
         kind: 'transport',
         cause: e,

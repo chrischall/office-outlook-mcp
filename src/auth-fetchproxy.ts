@@ -32,21 +32,22 @@ import { PACKAGE_NAME, VERSION } from './version.js';
 export { stripBearer } from '@chrischall/mcp-utils/fetchproxy';
 
 /**
- * The fetchproxy concentrator port.
+ * The fetchproxy concentrator port, or `undefined` for the default.
  *
- * ONE port for the whole fleet: the ContextMint Bridge extension dials this port and
+ * ONE port for the whole fleet: the ContextMint Bridge extension dials it and
  * servers host/peer-elect on it, so a "unique" per-MCP default would simply
- * never be found. `OUTLOOK_WS_PORT` overrides it for local development and —
- * the reason it exists — for a hosted bridged registration, where mcp-host
- * names this variable in `bridgePortEnv` and puts the child's port in it.
+ * never be found. Left unset, `@fetchproxy/server` applies its own
+ * `FETCHPROXY_WS_PORT ?? FETCHPROXY_DEFAULT_PORT` (37149) default.
+ * `OUTLOOK_WS_PORT` overrides it for local development and — the reason it
+ * exists — for a hosted bridged registration, where mcp-host names this
+ * variable in `bridgePortEnv` and puts the child's port in it.
  *
  * `readPortEnv` rather than `Number(...)` because the value arrives from a host
  * template: an unsubstituted `${OUTLOOK_WS_PORT}` falls back to the default
  * instead of handing `NaN` to the server.
  */
-const DEFAULT_WS_PORT = 37_149;
-export function getWsPort(env: NodeJS.ProcessEnv = process.env): number {
-  return readPortEnv('OUTLOOK_WS_PORT', DEFAULT_WS_PORT, { env });
+export function getWsPort(env: NodeJS.ProcessEnv = process.env): number | undefined {
+  return readPortEnv('OUTLOOK_WS_PORT', undefined, { env });
 }
 
 /**

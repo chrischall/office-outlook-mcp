@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { createTestHarness, parseToolResult, type TestHarness, callConfirmed } from '@chrischall/mcp-utils/test';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { McpToolError } from '@chrischall/mcp-utils';
 import { registerWriteTools } from '../src/tools/writes.js';
@@ -67,8 +67,7 @@ async function harness(client: OutlookClient) {
 }
 
 async function confirmed(h: TestHarness, args: Rec) {
-  const first = parseToolResult<{ confirmToken?: string }>(await h.callTool('outlook_update_message', args));
-  return h.callTool('outlook_update_message', { ...args, confirmToken: first.confirmToken });
+  return callConfirmed(h, 'outlook_update_message', args);
 }
 
 type Result = {

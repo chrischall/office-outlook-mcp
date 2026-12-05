@@ -1,24 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { versionSyncTest } from '@chrischall/mcp-utils/test';
-import { createTestHarness } from '@chrischall/mcp-utils/test';
-import type { McpServer } from '@modelcontextprotocol/server';
-import { registerMailTools } from '../src/tools/mail.js';
-import { registerCalendarTools } from '../src/tools/calendar.js';
-import { registerDirectoryTools } from '../src/tools/directory.js';
-import { registerWriteTools } from '../src/tools/writes.js';
-import { registerHealthcheckTool } from '../src/tools/healthcheck.js';
-import { registerExportTools } from '../src/tools/export.js';
-import { registerRuleTools } from '../src/tools/rules.js';
-import { registerFolderTools } from '../src/tools/folders.js';
-import { registerDraftTools } from '../src/tools/drafts.js';
-import { registerCopilotTools } from '../src/tools/copilot.js';
-import { registerBatchTools } from '../src/tools/batch.js';
-import { registerBulkTools } from '../src/tools/bulk.js';
-import type { CopilotClient } from '../src/copilot/client.js';
+import {
+  checkManifestRoster,
+  checkPackaging,
+  checkReleaseFiles,
+  listRegisteredTools,
+  versionSyncTest,
+} from '@chrischall/mcp-utils/test';
 import type { OutlookClient } from '../src/client.js';
+import { registrars } from './_registrars.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p: string) => JSON.parse(readFileSync(join(root, p), 'utf8'));
@@ -26,33 +18,11 @@ const pkg = read('package.json');
 
 describe('version sync', () => {
   it('keeps every version marker equal to package.json', () => {
-    expect(versionSyncTest({ srcDir: join(root, 'src'), pkgPath: join(root, 'package.json') })).toEqual(
-      [],
-    );
+    expect(versionSyncTest({ srcDir: join(root, 'src'), pkgPath: join(root, 'package.json') })).toEqual([]);
   });
 
-  it('keeps the manifests on the same version', () => {
-    const v = pkg.version;
-    expect(read('manifest.json').version).toBe(v);
-    expect(read('server.json').version).toBe(v);
-    expect(read('server.json').packages[0].version).toBe(v);
-    expect(read('.claude-plugin/plugin.json').version).toBe(v);
-    expect(read('.claude-plugin/marketplace.json').metadata.version).toBe(v);
-    expect(read('.claude-plugin/marketplace.json').plugins[0].version).toBe(v);
-  });
-
-  it('registers every version-bearing file with release-please', () => {
-    const extras = read('release-please-config.json').packages['.']['extra-files'];
-    const paths = extras.map((e: unknown) => (typeof e === 'string' ? e : (e as { path: string }).path));
-    for (const p of [
-      'manifest.json',
-      'server.json',
-      '.claude-plugin/plugin.json',
-      '.claude-plugin/marketplace.json',
-      'src/version.ts',
-    ]) {
-      expect(paths).toContain(p);
-    }
+  it('keeps every version-bearing file on the package version and registered with release-please', () => {
+    expect(checkReleaseFiles({ root, versionFiles: ['src/version.ts'] })).toEqual([]);
   });
 });
 
@@ -97,43 +67,27 @@ describe('opencode install docs', () => {
 });
 
 describe('publish scaffold', () => {
-  it('declares the repository url npm provenance validates against', () => {
-    // Without this the publish 422s AFTER release-please has already tagged,
-    // and re-running the job cannot fix it.
-    expect(pkg.repository?.url).toBe(
-      'git+https://github.com/chrischall/office-outlook-mcp.git',
-    );
+  it('meets the fleet publish invariants (package.json, plugin, .mcp.json, server.json, manifest schema)', () => {
+    // Each of these only fails once a tag exists: a missing repository url
+    // 422s npm provenance, a stray manifest key fails `mcpb pack` in the
+    // publish job after the Release is cut, a >100-char registry description
+    // 422s mcp-publisher, and a `dist/` launch dies on a git-source install.
+    expect(checkPackaging({ root, requireFiles: ['server.json', '.claude-plugin'] })).toEqual([]);
   });
 
-  it('publishes under the chrischall scope with public access', () => {
+  it('publishes under the chrischall scope', () => {
     // Scoped because `outlook-mcp` and `office-mcp` both exist on npm, and an
     // unscoped `office-outlook-mcp` risks npm's "too similar" rejection at
     // publish time. Scoped names are exempt from that check.
     expect(pkg.name).toBe('@chrischall/office-outlook-mcp');
-    expect(pkg.publishConfig?.access).toBe('public');
   });
 
-  it('points the plugin at a config that resolves under a plugin install', () => {
-    // The two launch paths need DIFFERENT configs, which is why they are two
-    // files: a plugin install defines `${CLAUDE_PLUGIN_ROOT}` and a
-    // project-scoped `.mcp.json` does not. Sharing one file broke whichever
-    // path it was not written for.
-    //
-    // The key is `mcpServers`, and its path resolves against the PLUGIN ROOT
-    // (the folder holding .claude-plugin/), not against .claude-plugin/. The
-    // old `mcp` key is unknown to Claude Code, which ignores it at load time
-    // (`claude plugin validate` says so), leaving the plugin on the root
-    // `.mcp.json` and its cwd-relative path.
-    const plugin = read('.claude-plugin/plugin.json');
-    expect(plugin).not.toHaveProperty('mcp');
-    expect(typeof plugin.mcpServers).toBe('string');
-    const pluginMcp = plugin.mcpServers as string;
-    expect(existsSync(join(root, pluginMcp))).toBe(true);
-    const cfg = read(pluginMcp);
-    const names = Object.keys(cfg.mcpServers);
-    expect(names.length).toBeGreaterThan(0);
+  it('launches the published package from the plugin config too', () => {
     // A git-source plugin install never builds the repo, so dist/ is absent
     // (fleet-audit#1195): the plugin launches the published package instead.
+    const cfg = read(read('.claude-plugin/plugin.json').mcpServers as string);
+    const names = Object.keys(cfg.mcpServers);
+    expect(names.length).toBeGreaterThan(0);
     for (const name of names) {
       expect(cfg.mcpServers[name].command).toBe('npx');
       expect(cfg.mcpServers[name].args).toEqual(['-y', pkg.name]);
@@ -142,48 +96,11 @@ describe('publish scaffold', () => {
 
   it('names the plugin server the same as the root .mcp.json server', () => {
     // A plugin install loads the root `.mcp.json` first; a later server with
-    // the SAME name replaces it. Matching names are what let the
-    // ${CLAUDE_PLUGIN_ROOT} config override the cwd-relative one.
+    // the SAME name replaces it.
     const cfg = read(read('.claude-plugin/plugin.json').mcpServers as string);
     expect(Object.keys(cfg.mcpServers).sort()).toEqual(
       Object.keys(read('.mcp.json').mcpServers).sort(),
     );
-  });
-
-  it('ships the files an install and a registration need', () => {
-    // `skills` and `mint.yaml` are both silent-omission traps: without them the
-    // access skill never ships and an --npm registration reads a blank wizard.
-    for (const f of ['dist', 'skills', 'mint.yaml', 'server.json', '.claude-plugin']) {
-      expect(pkg.files).toContain(f);
-    }
-  });
-
-  it('keeps the registry description within the 100-char schema limit', () => {
-    expect(read('server.json').description.length).toBeLessThanOrEqual(100);
-  });
-
-  it('keeps the mcpb runtime floor on an LTS Node so LTS users can install', () => {
-    // Nested under `compatibility` — there is NO top-level `runtimes` in the
-    // mcpb schema, and `mcpb pack` rejects the whole manifest for an
-    // unrecognised key. That failure lands in the PUBLISH job, after
-    // release-please has already tagged and cut the GitHub Release, and it
-    // runs BEFORE `npm publish` — so one stray key means the tag exists, the
-    // Release exists, and npm never moves.
-    expect(read('manifest.json').compatibility.runtimes.node).toBe('>=22.5.0');
-  });
-
-  it('carries no key the mcpb schema would reject', () => {
-    // A value-only assertion cannot see a key in the wrong PLACE, which is how
-    // the invalid manifest shipped green. This pins the shape instead.
-    const allowed = new Set([
-      '$schema', 'manifest_version', 'name', 'display_name', 'version',
-      'description', 'author', 'repository', 'homepage', 'support', 'license',
-      'keywords', 'server', 'user_config', 'tools', 'compatibility', 'icon',
-      'screenshots', 'long_description', 'documentation', 'privacy_policies',
-      'tools_generated', 'prompts', 'prompts_generated',
-    ]);
-    const unknown = Object.keys(read('manifest.json')).filter((k) => !allowed.has(k));
-    expect(unknown).toEqual([]);
   });
 });
 
@@ -258,46 +175,16 @@ describe('install surfaces pass every honoured env key', () => {
 
 /** Every tool the server registers, with its published description. */
 async function registeredTools(): Promise<{ name: string; description?: string }[]> {
-  const client = {
-    get: async () => ({ value: [] }),
-    write: async () => ({}),
-    refreshTokenIfNeeded: async () => {},
-    tokenExpiresAt: () => null,
-    tokenSource: 'test',
-    apiBase: 'https://outlook.office.com/api/v2.0',
-  } as unknown as OutlookClient;
-
-  const h = await createTestHarness((server: McpServer) => {
-    registerMailTools(server, client);
-    registerCalendarTools(server, client);
-    registerDirectoryTools(server, client);
-    registerWriteTools(server, client);
-    registerHealthcheckTool(server, client);
-    registerExportTools(server, client);
-    registerRuleTools(server, client);
-    registerFolderTools(server, client);
-    registerDraftTools(server, client);
-    registerCopilotTools(server, {} as CopilotClient, {} as OutlookClient);
-    registerBulkTools(server, client);
-    registerBatchTools(server, client);
-  });
-  const tools = await h.listTools();
-  await h.close();
-  return tools;
+  return listRegisteredTools(registrars({} as OutlookClient));
 }
 
 describe('manifest tool roster', () => {
-  it('matches the registered tools in BOTH directions', async () => {
+  it('matches the registered tools in BOTH directions, and the README names each one', async () => {
     // A tool missing from manifest.json is invisible to an mcpb host even
     // though the server answers it, and nothing else reads that file.
-    const registered = (await registeredTools()).map((t) => t.name).sort();
-
-    const declared = read('manifest.json').tools.map((t: { name: string }) => t.name).sort();
-    expect(declared).toEqual(registered);
-
-    for (const t of read('manifest.json').tools) {
-      expect(t.description, `${t.name} needs a description`).toBeTruthy();
-    }
+    expect(
+      checkManifestRoster({ root, registered: await registeredTools(), readme: true, prefix: 'outlook' }),
+    ).toEqual([]);
   });
 });
 

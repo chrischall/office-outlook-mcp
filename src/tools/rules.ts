@@ -8,6 +8,7 @@ import {
   errorStatusOf,
   McpToolError,
   minifiedResult,
+  registerWrite,
   resolveView,
   viewParam,
 } from '@chrischall/mcp-utils';
@@ -17,7 +18,6 @@ import { stripOData, VIEWS } from '../view.js';
 import { workMeta } from './_hints.js';
 import { fetchPage, nextLinkParam, plainCollection } from './_paging.js';
 import { dateTimeTimeZone, TIMEOUT_SENTENCE, writeOrUnknown, writeOrUnknownData } from './writes.js';
-import { registerGatedWrite } from './_write.js';
 
 const RULES_PATH = '/me/MailFolders/inbox/MessageRules';
 const SETTINGS_PATH = '/me/MailboxSettings';
@@ -210,7 +210,9 @@ export function registerRuleTools(server: McpServer, client: OutlookClient): voi
     },
   );
 
-  registerGatedWrite(server, workMeta('change', { aliases: ['add rule', 'mail filter'] }), defineWrite({
+  registerWrite(server, defineWrite({
+
+    _meta: workMeta('change', { aliases: ['add rule', 'mail filter'] }),
     name: 'outlook_create_rule',
     description:
       'Create an inbox rule, which runs on new mail from then on. Needs at least one condition and one action; added after existing rules unless `sequence` is set. The result is verified by re-reading the rule.' +
@@ -274,7 +276,9 @@ export function registerRuleTools(server: McpServer, client: OutlookClient): voi
     render: minifiedResult,
   }));
 
-  registerGatedWrite(server, workMeta('change', { aliases: ['edit rule', 'disable rule', 'enable rule'] }), defineWrite({
+  registerWrite(server, defineWrite({
+
+    _meta: workMeta('change', { aliases: ['edit rule', 'disable rule', 'enable rule'] }),
     name: 'outlook_update_rule',
     description:
       `Edit an inbox rule, or turn it on or off with \`enabled\`. Only what you pass changes; ${REPLACE_NOTE} Read-only rules are refused. The result is verified by re-reading the rule.` +
@@ -347,7 +351,9 @@ export function registerRuleTools(server: McpServer, client: OutlookClient): voi
     render: minifiedResult,
   }));
 
-  registerGatedWrite(server, workMeta('change', { aliases: ['remove rule'] }), defineWrite({
+  registerWrite(server, defineWrite({
+
+    _meta: workMeta('change', { aliases: ['remove rule'] }),
     name: 'outlook_delete_rule',
     description:
       'Delete an inbox rule. To pause one instead, use outlook_update_rule with `enabled: false`. Messages it already handled stay where they are. The result is verified by re-reading the rule.' +

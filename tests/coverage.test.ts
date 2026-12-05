@@ -2,7 +2,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { callConfirmed, createTestHarness, parseToolResult } from '@chrischall/mcp-utils/test';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { createTokenCache, tokenCachePath, reportCacheWriteFailure } from '../src/token-cache.js';
 import { registerDirectoryTools } from '../src/tools/directory.js';
@@ -99,6 +99,7 @@ describe('token cache', () => {
     reportCacheWriteFailure('not an error');
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy.mock.calls[0][0]).toContain('read-only fs');
+    expect(spy.mock.calls[0][0]).toMatch(/^\[office-outlook-mcp\] could not cache the access token .*re-capture from the browser/);
     spy.mockRestore();
   });
 });
@@ -374,12 +375,6 @@ describe('healthcheck', () => {
   });
 });
 
-/** Both phases of the confirm-token flow: preview + token, then the write. */
-async function confirmedCall(h: TestHarness, name: string, args: Record<string, unknown>) {
-  const first = parseToolResult<{ confirmToken?: string }>(await h.callTool(name, args));
-  return h.callTool(name, { ...args, confirmToken: first.confirmToken });
-}
-
 describe('confirmed write paths', () => {
   it('creates a draft without asking to confirm (it reaches nobody) and reports the new id', async () => {
     const client = stub();
@@ -405,7 +400,7 @@ describe('confirmed write paths', () => {
     const { registerWriteTools } = await import('../src/tools/writes.js');
     const h = await createTestHarness((s: McpServer) => registerWriteTools(s, client));
     const out = parseToolResult<{ moved: boolean; newId: string; note: string }>(
-      await confirmedCall(h, 'outlook_move_message', { id: 'm1', destination: 'archive' }),
+      await callConfirmed(h, 'outlook_move_message', { id: 'm1', destination: 'archive' }),
     );
     expect(out.moved).toBe(true);
     expect(out.newId).toBe('new');
@@ -418,7 +413,7 @@ describe('confirmed write paths', () => {
     (client.write as ReturnType<typeof vi.fn>).mockResolvedValue({ Id: 'e9' });
     const { registerWriteTools } = await import('../src/tools/writes.js');
     const h = await createTestHarness((s: McpServer) => registerWriteTools(s, client));
-    await confirmedCall(h, 'outlook_create_event', {
+    await callConfirmed(h, 'outlook_create_event', {
       subject: 's', start: '2026-09-22T15:00:00', end: '2026-09-22T16:00:00',
     });
     expect((client.write as ReturnType<typeof vi.fn>).mock.calls[0][2]).toMatchObject({
@@ -432,7 +427,7 @@ describe('confirmed write paths', () => {
     (client.write as ReturnType<typeof vi.fn>).mockResolvedValue({ Id: 'e9' });
     const { registerWriteTools } = await import('../src/tools/writes.js');
     const h = await createTestHarness((s: McpServer) => registerWriteTools(s, client));
-    await confirmedCall(h, 'outlook_create_event', {
+    await callConfirmed(h, 'outlook_create_event', {
       subject: 's', start: 'a', end: 'b', timeZone: 'Eastern Standard Time',
       location: 'Room 1', body: 'agenda', attendees: ['x@y.z'],
     });
@@ -449,7 +444,7 @@ describe('confirmed write paths', () => {
     const client = stub();
     const { registerWriteTools } = await import('../src/tools/writes.js');
     const h = await createTestHarness((s: McpServer) => registerWriteTools(s, client));
-    await confirmedCall(h, 'outlook_send_message', {
+    await callConfirmed(h, 'outlook_send_message', {
       to: ['a@example.com'], subject: 's', body: 'b', saveToSentItems: false,
     });
     expect((client.write as ReturnType<typeof vi.fn>).mock.calls[0][2]).toMatchObject({

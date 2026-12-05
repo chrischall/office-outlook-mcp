@@ -37,16 +37,17 @@
   ],
   "scripts": {
     "build": "tsc && npm run bundle",
-    "bundle": "esbuild src/index.ts --bundle --platform=node --format=esm --external:dotenv --external:@napi-rs/canvas --banner:js='import { createRequire as __createRequire } from \"module\"; const require = __createRequire(import.meta.url);' --outfile=dist/bundle.js",
+    "bundle": "mcp-utils-bundle --external @napi-rs/canvas --no-zod-alias",
     "dev": "node dist/index.js",
     "test": "npm run typecheck && vitest run",
     "test:watch": "vitest",
     "test:coverage": "npm run typecheck && vitest run --coverage",
-    "typecheck": "tsc -p tsconfig.check.json"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "skills:check": "mcp-utils-skill-sections --check"
   },
   "dependencies": {
     "@azure/msal-node": "^7.2.1",
-    "@chrischall/mcp-utils": "^3.9.0",
+    "@chrischall/mcp-utils": "^3.13.0",
     "@fetchproxy/server": "^3.8.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "@napi-rs/canvas": "^1.1.1",
@@ -59,6 +60,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@fetchproxy/cli": "^3.9.0",
     "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^26.6.6",
     "@types/ws": "^8.18.2",

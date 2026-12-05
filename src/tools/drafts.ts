@@ -9,6 +9,7 @@ import {
   errorStatusOf,
   McpToolError,
   minifiedResult,
+  messageOf,
 } from '@chrischall/mcp-utils';
 import { isCredentialFailure, type OutlookClient } from '../client.js';
 import { workMeta } from './_hints.js';
@@ -336,7 +337,7 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         return {
           updated: false,
           ...(removed.length ? { attachmentsRemoved: removed } : {}),
-          warning: `Removing ${a.Name} failed (${e instanceof Error ? e.message : String(e)}); no files were added. Check the draft before trying again.`,
+          warning: `Removing ${a.Name} failed (${messageOf(e)}); no files were added. Check the draft before trying again.`,
         };
       }
     }
@@ -398,7 +399,7 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         if (isCredentialFailure(err) || currentCallSignal()?.aborted) throw err;
         unlisted = {
           unlisted: true,
-          error: err instanceof Error ? err.message : String(err),
+          error: messageOf(err),
           note: 'Could not list the attachments on this draft; any files it holds will still be sent with it.',
         };
       }

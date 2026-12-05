@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { callConfirmed, createTestHarness, parseToolResult } from '@chrischall/mcp-utils/test';
 import { RequestTimeoutError, WriteOutcomeUnknownError } from '@chrischall/mcp-utils';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerMailTools } from '../src/tools/mail.js';
@@ -37,15 +37,6 @@ function stubClient(overrides: Partial<Record<string, unknown>> = {}) {
 
 const harnessFor = (register: (s: McpServer, c: OutlookClient) => void, client: OutlookClient) =>
   createTestHarness((server: McpServer) => register(server, client));
-
-/**
- * Run a gated write through both phases of the confirm-token flow: the first
- * call returns a preview and a token, the second (with the token) writes.
- */
-async function confirmedCall(h: TestHarness, name: string, args: Record<string, unknown>) {
-  const first = parseToolResult<{ confirmToken?: string }>(await h.callTool(name, args));
-  return h.callTool(name, { ...args, confirmToken: first.confirmToken });
-}
 
 describe('read tools', () => {
   it('defaults to the inbox, newest first, without fetching bodies', async () => {
@@ -322,7 +313,7 @@ describe('write tools are confirmation-gated', () => {
     const { client } = stubClient({ get });
     const h = await harnessFor(registerWriteTools, client);
     const res = parseToolResult<{ created?: boolean; TimeZone?: string }>(
-      await confirmedCall(h, 'outlook_create_event', {
+      await callConfirmed(h, 'outlook_create_event', {
         subject: 's',
         start: '2026-09-22T15:00:00',
         end: '2026-09-22T16:00:00',
@@ -348,7 +339,7 @@ describe('write tools are confirmation-gated', () => {
     });
     const { client } = stubClient({ write });
     const h = await harnessFor(registerWriteTools, client);
-    const raw = await confirmedCall(h, name, args);
+    const raw = await callConfirmed(h, name, args);
     expect(raw.isError).toBeFalsy();
     const res = parseToolResult<{ status?: string; warning?: string }>(raw);
     expect(res.status).toBe('unknown');
@@ -379,7 +370,7 @@ describe('write tools are confirmation-gated', () => {
     });
     const { client } = stubClient({ write });
     const h = await harnessFor(registerWriteTools, client);
-    const raw = await confirmedCall(h, 'outlook_send_message', { to: ['a@example.com'], subject: 's', body: 'b' });
+    const raw = await callConfirmed(h, 'outlook_send_message', { to: ['a@example.com'], subject: 's', body: 'b' });
     expect(raw.isError).toBeFalsy();
     const res = parseToolResult<{ status?: string; warning?: string }>(raw);
     expect(res.status).toBe('unknown');
@@ -394,7 +385,7 @@ describe('write tools are confirmation-gated', () => {
     });
     const { client } = stubClient({ write });
     const h = await harnessFor(registerWriteTools, client);
-    const raw = await confirmedCall(h, 'outlook_send_message', { to: ['a@example.com'], subject: 's', body: 'b' });
+    const raw = await callConfirmed(h, 'outlook_send_message', { to: ['a@example.com'], subject: 's', body: 'b' });
     expect(raw.isError).toBe(true);
     await h.close();
   });
@@ -405,7 +396,7 @@ describe('write tools are confirmation-gated', () => {
     });
     const { client } = stubClient({ write });
     const h = await harnessFor(registerWriteTools, client);
-    const raw = await confirmedCall(h, 'outlook_send_message', { to: ['a@example.com'], subject: 's', body: 'b' });
+    const raw = await callConfirmed(h, 'outlook_send_message', { to: ['a@example.com'], subject: 's', body: 'b' });
     expect(raw.isError).toBe(true);
     await h.close();
   });
@@ -435,7 +426,7 @@ describe('write tools are confirmation-gated', () => {
     const { client, calls } = stubClient();
     const h = await harnessFor(registerWriteTools, client);
     const res = parseToolResult<{ sent?: boolean; recipients?: string }>(
-      await confirmedCall(h, 'outlook_send_message', {
+      await callConfirmed(h, 'outlook_send_message', {
         to: ['a@example.com'],
         cc: ['b@example.com'],
         subject: 'Subj',
@@ -462,7 +453,7 @@ describe('write tools are confirmation-gated', () => {
     const { client, calls } = stubClient();
     const h = await harnessFor(registerWriteTools, client);
     const res = parseToolResult<{ updated?: boolean }>(
-      await confirmedCall(h, 'outlook_mark_read', { id: 'm1', isRead: true }),
+      await callConfirmed(h, 'outlook_mark_read', { id: 'm1', isRead: true }),
     );
     expect(res.updated).toBe(true);
     // PATCH, then a GET that re-reads the field the write requested.
@@ -478,7 +469,7 @@ describe('write tools are confirmation-gated', () => {
     });
     const h = await harnessFor(registerWriteTools, client);
     const res = parseToolResult<{ updated?: boolean; warning?: string }>(
-      await confirmedCall(h, 'outlook_mark_read', { id: 'm1', isRead: true }),
+      await callConfirmed(h, 'outlook_mark_read', { id: 'm1', isRead: true }),
     );
     expect(res.updated).toBe(false);
     expect(res.warning).toMatch(/did not change/);

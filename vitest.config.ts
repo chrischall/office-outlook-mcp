@@ -1,10 +1,10 @@
-import { defineConfig } from 'vitest/config';
+import { defineFleetConfig } from '@chrischall/mcp-utils/test/vitest';
 
-export default defineConfig({
+export default defineFleetConfig({
+  // Pins the token cache into a temp dir and turns it off, so no test can
+  // reach the developer's real ~/.office-outlook-mcp — see tests/_setup.ts.
+  setupFiles: ['./tests/_setup.ts'],
   test: {
-    // Pins the token cache into a temp dir and turns it off, so no test can
-    // reach the developer's real ~/.office-outlook-mcp — see tests/_setup.ts.
-    setupFiles: ['./tests/_setup.ts'],
     coverage: {
       provider: 'v8',
       // The fleet's measured set: source only, minus the stdio entrypoint.
@@ -12,7 +12,7 @@ export default defineConfig({
       exclude: ['src/index.ts'],
       reporter: ['text', 'html'],
       /**
-       * A RATCHET, not the fleet's 100%.
+       * A RATCHET, not the fleet's 100% (so not `coverage100`).
        *
        * Measured at 89.6 / 86.3 / 89.0 / 89.9 across 92 tests; these sit just
        * under that so ordinary measurement noise does not fail a build.

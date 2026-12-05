@@ -43,6 +43,7 @@ import {
   minifiedResult,
   readEnvVar,
   type EnvSource,
+  messageOf,
 } from '@chrischall/mcp-utils';
 import {
   blobStoreFromEnv,
@@ -317,7 +318,7 @@ export async function prepareAttachments(items: AttachmentItem[] | undefined, op
       if (item.name !== undefined) prepared.name = sanitizeUploadFilename(item.name);
       out.push(prepared);
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = messageOf(e);
       throw new McpToolError(`${label} (${item.name ?? item.path ?? item.inline?.filename ?? item.blobKey}): ${message}`, {
         ...(e instanceof McpToolError && e.hint ? { hint: e.hint } : { hint: 'Nothing was uploaded or sent.' }),
         ...(e instanceof McpToolError && e.kind ? { kind: e.kind } : {}),
@@ -408,7 +409,7 @@ export async function uploadAttachments(
       }
       attached.push({ name: f.name, size: f.size, type: f.mimeType, via: 'upload-session', ...(attachmentId ? { attachmentId } : {}) });
     } catch (e) {
-      const reason = e instanceof Error ? e.message : String(e);
+      const reason = messageOf(e);
       const error =
         errorStatusOf(e) === 403
           ? `Outlook refused it (403): the token needs the Mail.ReadWrite permission to add attachments. ${reason}`
@@ -527,7 +528,7 @@ export function registerUploadSlotsTool(server: McpServer, opts: AttachmentOptio
         try {
           return mintUploadSlot(store, req);
         } catch (e) {
-          throw new McpToolError(`File ${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
+          throw new McpToolError(`File ${i + 1}: ${messageOf(e)}`);
         }
       });
       return minifiedResult({

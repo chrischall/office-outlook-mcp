@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { createTestHarness, parseToolResult, type TestHarness, callConfirmed } from '@chrischall/mcp-utils/test';
 import { ApiError, WriteOutcomeUnknownError } from '@chrischall/mcp-utils';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerWriteTools } from '../src/tools/writes.js';
@@ -75,8 +75,7 @@ async function harness(client: OutlookClient) {
 }
 
 async function confirmed(h: TestHarness, args: Record<string, unknown>) {
-  const first = parseToolResult<{ confirmToken?: string }>(await h.callTool('outlook_delete_event', args));
-  return h.callTool('outlook_delete_event', { ...args, confirmToken: first.confirmToken });
+  return callConfirmed(h, 'outlook_delete_event', args);
 }
 
 describe('outlook_delete_event', () => {
