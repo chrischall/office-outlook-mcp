@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { callConfirmed, createTestHarness, parseToolResult } from '@chrischall/mcp-utils/test';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerWriteTools } from '../src/tools/writes.js';
 import { registerMailTools } from '../src/tools/mail.js';
@@ -45,17 +45,11 @@ function writeStub(draftBody: { ContentType: string; Content: string } = { Conte
 
 const writes = (client: OutlookClient) => createTestHarness((s: McpServer) => registerWriteTools(s, client));
 
-async function confirm(h: TestHarness, tool: string, args: Rec) {
-  const first = parseToolResult<{ confirmToken?: string; status?: string }>(await h.callTool(tool, args));
-  expect(first.status).toBe('confirmation-required');
-  return h.callTool(tool, { ...args, confirmToken: first.confirmToken });
-}
-
 describe('writing Markdown', () => {
   it('outlook_send_message sends a Markdown body as formatted HTML', async () => {
     const { client, calls } = writeStub();
     const h = await writes(client);
-    const res = await confirm(h, 'outlook_send_message', {
+    const res = await callConfirmed(h, 'outlook_send_message', {
       to: ['bob@example.test'],
       subject: 'Plan',
       body: '## Plan\n\n1. **ship** it\n2. see [doc](https://example.test/d)\n\n> quoted <b>raw</b>',
@@ -75,9 +69,9 @@ describe('writing Markdown', () => {
   it('keeps plain text the default, and html:true as an alias for format "html"', async () => {
     const { client, calls } = writeStub();
     const h = await writes(client);
-    await confirm(h, 'outlook_send_message', { to: ['b@example.test'], subject: 's', body: '**not bold**' });
-    await confirm(h, 'outlook_send_message', { to: ['b@example.test'], subject: 's', body: '<i>x</i>', html: true });
-    await confirm(h, 'outlook_send_message', { to: ['b@example.test'], subject: 's', body: '<i>x</i>', format: 'html' });
+    await callConfirmed(h, 'outlook_send_message', { to: ['b@example.test'], subject: 's', body: '**not bold**' });
+    await callConfirmed(h, 'outlook_send_message', { to: ['b@example.test'], subject: 's', body: '<i>x</i>', html: true });
+    await callConfirmed(h, 'outlook_send_message', { to: ['b@example.test'], subject: 's', body: '<i>x</i>', format: 'html' });
     const bodies = calls.map((c) => (c.body as { Message: { Body: unknown } }).Message.Body);
     expect(bodies).toEqual([
       { ContentType: 'Text', Content: '**not bold**' },
@@ -107,7 +101,7 @@ describe('writing Markdown', () => {
   it('outlook_reply with a Markdown comment drafts, writes the formatted comment above the quote, and sends', async () => {
     const { client, calls } = writeStub();
     const h = await writes(client);
-    const res = await confirm(h, 'outlook_reply', { messageId: 'm-1', mode: 'reply', comment: 'Thanks — **approved**.\n\n- next: ship', format: 'markdown' });
+    const res = await callConfirmed(h, 'outlook_reply', { messageId: 'm-1', mode: 'reply', comment: 'Thanks — **approved**.\n\n- next: ship', format: 'markdown' });
     expect(res.isError).toBeFalsy();
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
       'POST /me/messages/m-1/createreply',

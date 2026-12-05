@@ -1,57 +1,28 @@
-import { describe, expect, it } from 'vitest';
-import { registerMailTools } from '../src/tools/mail.js';
-import { registerCalendarTools } from '../src/tools/calendar.js';
-import { registerDirectoryTools } from '../src/tools/directory.js';
-import { registerWriteTools } from '../src/tools/writes.js';
-import { registerHealthcheckTool } from '../src/tools/healthcheck.js';
-import { registerExportTools } from '../src/tools/export.js';
-import { registerRuleTools } from '../src/tools/rules.js';
-import { registerFolderTools } from '../src/tools/folders.js';
-import { registerDraftTools } from '../src/tools/drafts.js';
-import { registerCopilotTools } from '../src/tools/copilot.js';
-import { registerBatchTools } from '../src/tools/batch.js';
-import { registerBulkTools } from '../src/tools/bulk.js';
-import type { CopilotClient } from '../src/copilot/client.js';
-import type { OutlookClient } from '../src/client.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { annotationProblems, listRegisteredTools } from '@chrischall/mcp-utils/test';
+import { registrars } from './_registrars.js';
 
 /**
- * The fleet annotation meta-test, read off the REGISTERED config rather than a
- * hand-kept list. `destructiveHint` defaults to TRUE whenever readOnlyHint is
- * false, so a write that forgets it is published as destructive and nothing
- * fails; and a tool with no `openWorldHint` leaves a client to guess whether it
- * reaches the network. Every tool here talks to Outlook, so all are open-world.
+ * The fleet annotation rules (explicit boolean readOnlyHint/openWorldHint, an
+ * explicit destructiveHint on every write, no destructive or non-idempotent
+ * read) come from the mcp-utils kit, read off the served `tools/list`. What
+ * stays here is this server's own: every tool talks to Outlook, so all are
+ * open-world, and the per-write classification by the inverse test.
  */
-interface Ann {
-  readOnlyHint?: unknown;
-  destructiveHint?: unknown;
-  idempotentHint?: unknown;
-  openWorldHint?: unknown;
-}
+type Ann = { readOnlyHint?: unknown; destructiveHint?: unknown; idempotentHint?: unknown; openWorldHint?: unknown };
 
-function registeredAnnotations(): Record<string, Ann | undefined> {
-  const seen: Record<string, Ann | undefined> = {};
-  const server = {
-    registerTool: (name: string, cfg: { annotations?: Ann }) => {
-      seen[name] = cfg.annotations;
-    },
-  } as never;
-  const client = {} as OutlookClient;
-  registerMailTools(server, client);
-  registerCalendarTools(server, client);
-  registerDirectoryTools(server, client);
-  registerWriteTools(server, client);
-  registerHealthcheckTool(server, client);
-  registerExportTools(server, client);
-  registerRuleTools(server, client);
-  registerFolderTools(server, client);
-  registerDraftTools(server, client);
-  registerCopilotTools(server, {} as CopilotClient, {} as OutlookClient);
-  registerBulkTools(server, client);
-  registerBatchTools(server, client);
-  return seen;
-}
+let annotations: Record<string, Ann | undefined>;
+beforeAll(async () => {
+  const tools = await listRegisteredTools(registrars());
+  annotations = Object.fromEntries(tools.map((t) => [t.name, t.annotations as Ann | undefined]));
+});
+const registeredAnnotations = () => annotations;
 
 describe('tool annotations', () => {
+  it('follows the fleet annotation rules on every served tool', async () => {
+    expect(annotationProblems(await listRegisteredTools(registrars()))).toEqual([]);
+  });
+
   it('covers the full surface (guards against a registrar being dropped here)', () => {
     expect(Object.keys(registeredAnnotations())).toHaveLength(45);
   });
@@ -65,32 +36,11 @@ describe('tool annotations', () => {
     expect(names.filter((n) => ['outlook_get' + '_unread', 'outlook_send' + '_mail'].includes(n))).toEqual([]);
   });
 
-  it('sets an explicit boolean readOnlyHint and openWorldHint on every tool', () => {
-    const missing = Object.entries(registeredAnnotations())
-      .filter(([, a]) => typeof a?.readOnlyHint !== 'boolean' || typeof a?.openWorldHint !== 'boolean')
-      .map(([name]) => name);
-    expect(missing).toEqual([]);
-  });
-
   it('marks every tool open-world: each one calls the Outlook API', () => {
     const closed = Object.entries(registeredAnnotations())
       .filter(([, a]) => a?.openWorldHint !== true)
       .map(([name]) => name);
     expect(closed).toEqual([]);
-  });
-
-  it('sets an explicit boolean destructiveHint on every write', () => {
-    const undeclared = Object.entries(registeredAnnotations())
-      .filter(([, a]) => a?.readOnlyHint === false && typeof a?.destructiveHint !== 'boolean')
-      .map(([name]) => name);
-    expect(undeclared).toEqual([]);
-  });
-
-  it('never lets a read claim to be destructive', () => {
-    const contradictory = Object.entries(registeredAnnotations())
-      .filter(([, a]) => a?.readOnlyHint === true && a?.destructiveHint === true)
-      .map(([name]) => name);
-    expect(contradictory).toEqual([]);
   });
 
   it('classifies each write by the inverse test', () => {

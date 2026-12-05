@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { createTestHarness, parseToolResult, type TestHarness, callConfirmed } from '@chrischall/mcp-utils/test';
 import { ApiError, WriteOutcomeUnknownError } from '@chrischall/mcp-utils';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { buildMoveFilter, registerBulkTools } from '../src/tools/bulk.js';
@@ -136,9 +136,7 @@ type Moved = {
 };
 
 async function confirmed(h: TestHarness, args: Record<string, unknown>) {
-  const first = parseToolResult<Preview>(await h.callTool('outlook_move_messages', args));
-  expect(first.status).toBe('confirmation-required');
-  return h.callTool('outlook_move_messages', { ...args, confirmToken: first.confirmToken });
+  return callConfirmed(h, 'outlook_move_messages', args);
 }
 
 const ENV_KEYS = ['MCP_CONFIRM_MODE', 'MCP_CONFIRM_TTL_SECONDS', 'MCP_CONFIRM_SECRET'] as const;

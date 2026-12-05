@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { callConfirmed, createTestHarness, parseToolResult } from '@chrischall/mcp-utils/test';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerWriteTools } from '../src/tools/writes.js';
 import { registerCalendarTools } from '../src/tools/calendar.js';
@@ -44,12 +44,6 @@ async function harness(client: OutlookClient) {
   return createTestHarness((s: McpServer) => registerWriteTools(s, client));
 }
 
-async function confirmed(h: TestHarness, name: string, args: Record<string, unknown>) {
-  const first = parseToolResult<{ confirmToken?: string }>(await h.callTool(name, args));
-  expect(first.confirmToken, JSON.stringify(first)).toBeTruthy();
-  return h.callTool(name, { ...args, confirmToken: first.confirmToken });
-}
-
 const text = (r: { content?: unknown }) => JSON.stringify(r.content);
 
 const eTime = {
@@ -78,7 +72,7 @@ describe('outlook_create_event settings', () => {
     const { client, writes } = stub();
     const h = await harness(client);
     const res = parseToolResult<Ev>(
-      await confirmed(h, 'outlook_create_event', { ...eTime, showAs: 'free', reminderMinutesBeforeStart: 15 }),
+      await callConfirmed(h, 'outlook_create_event', { ...eTime, showAs: 'free', reminderMinutesBeforeStart: 15 }),
     );
     expect(writes()).toHaveLength(1);
     expect(writes()[0].body).toMatchObject({
@@ -97,7 +91,7 @@ describe('outlook_create_event settings', () => {
     for (const [showAs, ShowAs] of Object.entries(want)) {
       const { client, writes } = stub();
       const h = await harness(client);
-      await confirmed(h, 'outlook_create_event', { ...eTime, showAs });
+      await callConfirmed(h, 'outlook_create_event', { ...eTime, showAs });
       expect((writes()[0].body as Ev).ShowAs).toBe(ShowAs);
       await h.close();
     }
@@ -152,7 +146,7 @@ describe('outlook_create_event settings', () => {
       const h = await harness(client);
       const first = await h.callTool('outlook_create_event', { ...eTime, isReminderOn });
       expect(text(first)).toContain(line);
-      await confirmed(h, 'outlook_create_event', { ...eTime, isReminderOn });
+      await callConfirmed(h, 'outlook_create_event', { ...eTime, isReminderOn });
       expect(writes()[0].body).toMatchObject({ IsReminderOn: isReminderOn });
       expect(writes()[0].body).not.toHaveProperty('ReminderMinutesBeforeStart');
       await h.close();
@@ -195,7 +189,7 @@ describe('outlook_create_event settings', () => {
     expect(text(first)).toContain('Private');
     expect(text(first)).toContain('Categories: Admin, Payroll');
     expect(text(first)).toMatch(/No responses requested/);
-    await confirmed(h, 'outlook_create_event', args);
+    await callConfirmed(h, 'outlook_create_event', args);
     expect(writes()[0].body).toMatchObject({
       Sensitivity: 'Private',
       Categories: ['Admin', 'Payroll'],
@@ -209,7 +203,7 @@ describe('outlook_create_event settings', () => {
     for (const [sensitivity, Sensitivity] of Object.entries(want)) {
       const { client, writes } = stub();
       const h = await harness(client);
-      await confirmed(h, 'outlook_create_event', { ...eTime, sensitivity });
+      await callConfirmed(h, 'outlook_create_event', { ...eTime, sensitivity });
       expect((writes()[0].body as Ev).Sensitivity).toBe(Sensitivity);
       await h.close();
     }
@@ -218,7 +212,7 @@ describe('outlook_create_event settings', () => {
   it('sends none of the settings when none are given', async () => {
     const { client, writes } = stub();
     const h = await harness(client);
-    await confirmed(h, 'outlook_create_event', eTime);
+    await callConfirmed(h, 'outlook_create_event', eTime);
     for (const key of ['ShowAs', 'IsReminderOn', 'ReminderMinutesBeforeStart', 'IsAllDay', 'Sensitivity', 'Categories', 'ResponseRequested']) {
       expect(writes()[0].body).not.toHaveProperty(key);
     }
@@ -234,7 +228,7 @@ describe('outlook_create_event settings', () => {
       ShowAs: 'Busy',
     }));
     const h = await harness(client);
-    const res = parseToolResult<Ev>(await confirmed(h, 'outlook_create_event', { ...eTime, showAs: 'free' }));
+    const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_create_event', { ...eTime, showAs: 'free' }));
     expect(res.created).toBe(true);
     expect(String(res.warning)).toMatch(/ShowAs/);
     await h.close();
@@ -250,7 +244,7 @@ describe('outlook_create_event settings', () => {
     });
     const h = await harness(client);
     const res = parseToolResult<Ev>(
-      await confirmed(h, 'outlook_create_event', { ...eTime, showAs: 'free', reminderMinutesBeforeStart: 15 }),
+      await callConfirmed(h, 'outlook_create_event', { ...eTime, showAs: 'free', reminderMinutesBeforeStart: 15 }),
     );
     expect(calls.some((c) => c.method === 'GET' && c.path.startsWith('/me/events/new-1'))).toBe(true);
     expect(res).not.toHaveProperty('warning');
@@ -266,7 +260,7 @@ describe('outlook_create_event settings', () => {
       const args = { ...allDay, start: '2026-12-10' };
       const first = await h.callTool('outlook_create_event', args);
       expect(text(first)).toContain('All day');
-      await confirmed(h, 'outlook_create_event', args);
+      await callConfirmed(h, 'outlook_create_event', args);
       expect(writes()[0].body).toMatchObject({
         IsAllDay: true,
         Start: { DateTime: '2026-12-10T00:00:00', TimeZone: ZONE },
@@ -278,7 +272,7 @@ describe('outlook_create_event settings', () => {
     it('rolls the default end over a month and year boundary', async () => {
       const { client, writes } = stub();
       const h = await harness(client);
-      await confirmed(h, 'outlook_create_event', { ...allDay, start: '2026-12-31' });
+      await callConfirmed(h, 'outlook_create_event', { ...allDay, start: '2026-12-31' });
       expect((writes()[0].body as { End: Ev }).End.DateTime).toBe('2027-01-01T00:00:00');
       await h.close();
     });
@@ -286,7 +280,7 @@ describe('outlook_create_event settings', () => {
     it('accepts midnight times and a multi-day end', async () => {
       const { client, writes } = stub();
       const h = await harness(client);
-      await confirmed(h, 'outlook_create_event', { ...allDay, start: '2026-12-10T00:00:00', end: '2026-12-12' });
+      await callConfirmed(h, 'outlook_create_event', { ...allDay, start: '2026-12-10T00:00:00', end: '2026-12-12' });
       expect(writes()[0].body).toMatchObject({
         Start: { DateTime: '2026-12-10T00:00:00' },
         End: { DateTime: '2026-12-12T00:00:00' },
@@ -337,7 +331,7 @@ describe('outlook_create_event settings', () => {
       const { client, writes } = stub();
       const h = await harness(client);
       const recurring = { ...allDay, start: '2026-12-10', recurrence: { ...eTime.recurrence, startDate: '2026-12-10' } };
-      await confirmed(h, 'outlook_create_event', recurring);
+      await callConfirmed(h, 'outlook_create_event', recurring);
       expect(writes()[0].body).toMatchObject({
         IsAllDay: true,
         Recurrence: { Range: { StartDate: '2026-12-10' } },
@@ -398,7 +392,7 @@ describe('outlook_update_event settings', () => {
     const first = await h.callTool('outlook_update_event', args);
     expect(text(first)).toContain('Show as: Free');
     expect(text(first)).toContain('Reminder: 15 minutes before');
-    const res = parseToolResult<Ev>(await confirmed(h, 'outlook_update_event', args));
+    const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_update_event', args));
     expect(writes()).toEqual([
       {
         method: 'PATCH',
@@ -443,7 +437,7 @@ describe('outlook_update_event settings', () => {
     const first = await h.callTool('outlook_update_event', args);
     expect(text(first)).toContain('Private');
     expect(text(first)).toContain('Categories: Payroll');
-    const res = parseToolResult<Ev>(await confirmed(h, 'outlook_update_event', args));
+    const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_update_event', args));
     expect(writes()[0].body).toEqual({ Sensitivity: 'Private', ResponseRequested: false, Categories: ['Payroll'] });
     expect(res.updated).toBe(true);
     await h.close();
@@ -455,7 +449,7 @@ describe('outlook_update_event settings', () => {
     const args = { id: 'm1', addCategories: ['Payroll', 'admin'], removeCategories: ['old'] };
     const first = await h.callTool('outlook_update_event', args);
     expect(text(first)).toContain('Categories: Admin, Payroll');
-    await confirmed(h, 'outlook_update_event', args);
+    await callConfirmed(h, 'outlook_update_event', args);
     expect(writes()[0].body).toEqual({ Categories: ['Admin', 'Payroll'] });
     await h.close();
   });
@@ -475,7 +469,7 @@ describe('outlook_update_event settings', () => {
     const h = await harness(client);
     const first = await h.callTool('outlook_update_event', { id: 'o1', showAs: 'oof' });
     expect(text(first)).toMatch(/this occurrence only/i);
-    await confirmed(h, 'outlook_update_event', { id: 'o1', showAs: 'oof' });
+    await callConfirmed(h, 'outlook_update_event', { id: 'o1', showAs: 'oof' });
     expect(writes()[0]).toMatchObject({ method: 'PATCH', path: '/me/events/o1', body: { ShowAs: 'Oof' } });
     await h.close();
   });
@@ -492,7 +486,7 @@ describe('outlook_update_event settings', () => {
     (client.write as ReturnType<typeof vi.fn>).mockImplementation(async () => ({}));
     const h = await harness(client);
     const res = parseToolResult<Ev>(
-      await confirmed(h, 'outlook_update_event', {
+      await callConfirmed(h, 'outlook_update_event', {
         id: 'm1',
         showAs: 'free',
         reminderMinutesBeforeStart: 30,
@@ -516,7 +510,7 @@ describe('outlook_update_event settings', () => {
       const h = await harness(client);
       const first = await h.callTool('outlook_update_event', { id: 's1', isAllDay: true });
       expect(text(first)).toContain('All day');
-      const res = parseToolResult<Ev>(await confirmed(h, 'outlook_update_event', { id: 's1', isAllDay: true }));
+      const res = parseToolResult<Ev>(await callConfirmed(h, 'outlook_update_event', { id: 's1', isAllDay: true }));
       expect(writes()[0].body).toEqual({
         IsAllDay: true,
         Start: { DateTime: '2026-12-10T00:00:00', TimeZone: ZONE },
@@ -529,7 +523,7 @@ describe('outlook_update_event settings', () => {
     it('takes date-only start/end with isAllDay', async () => {
       const { client, writes } = stub(single);
       const h = await harness(client);
-      await confirmed(h, 'outlook_update_event', { id: 's1', isAllDay: true, start: '2026-12-14', end: '2026-12-16' });
+      await callConfirmed(h, 'outlook_update_event', { id: 's1', isAllDay: true, start: '2026-12-14', end: '2026-12-16' });
       expect(writes()[0].body).toMatchObject({
         Start: { DateTime: '2026-12-14T00:00:00' },
         End: { DateTime: '2026-12-16T00:00:00' },
@@ -545,7 +539,7 @@ describe('outlook_update_event settings', () => {
         End: { DateTime: '2026-12-12T00:00:00.0000000', TimeZone: ZONE },
       });
       const h = await harness(client);
-      await confirmed(h, 'outlook_update_event', { id: 's1', start: '2026-12-20' });
+      await callConfirmed(h, 'outlook_update_event', { id: 's1', start: '2026-12-20' });
       expect(writes()[0].body).toEqual({
         Start: { DateTime: '2026-12-20T00:00:00', TimeZone: ZONE },
         End: { DateTime: '2026-12-22T00:00:00', TimeZone: ZONE },
@@ -576,7 +570,7 @@ describe('outlook_update_event settings', () => {
     it('turns all day off with new times', async () => {
       const { client, writes } = stub({ ...single, IsAllDay: true });
       const h = await harness(client);
-      await confirmed(h, 'outlook_update_event', {
+      await callConfirmed(h, 'outlook_update_event', {
         id: 's1',
         isAllDay: false,
         start: '2026-12-10T09:00:00',
@@ -593,7 +587,7 @@ describe('outlook_update_event settings', () => {
     it('makes a recurring master all day with its series starting on the same date', async () => {
       const { client, writes } = stub(master);
       const h = await harness(client);
-      await confirmed(h, 'outlook_update_event', {
+      await callConfirmed(h, 'outlook_update_event', {
         id: 'm1',
         isAllDay: true,
         recurrence: { pattern: 'weekly', interval: 2, daysOfWeek: ['thursday'], startDate: '2026-12-10' },
