@@ -21,7 +21,7 @@
  * failure is NOT cached, so a transient blip does not pin the mailbox to UTC
  * for the life of the server.
  */
-import { McpToolError } from '@chrischall/mcp-utils';
+import { McpToolError, messageOf } from '@chrischall/mcp-utils';
 import type { OutlookClient } from './client.js';
 
 const zoneByClient = new WeakMap<OutlookClient, string>();
@@ -42,7 +42,7 @@ export async function mailboxTimeZone(
     throw new McpToolError("Could not read the mailbox's time zone, so the event time is ambiguous.", {
       hint:
         'Retry, or pass `timeZone` explicitly (a Windows zone name such as "Eastern Standard Time"). ' +
-        `Cause: ${e instanceof Error ? e.message : String(e)}`,
+        `Cause: ${messageOf(e)}`,
     });
   }
 }

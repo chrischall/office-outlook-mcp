@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import { minifiedResult, resolveView, viewParam } from '@chrischall/mcp-utils';
+import { briefDate, briefLine, briefResult, briefViewParam, minifiedResult, resolveView, viewParam } from '@chrischall/mcp-utils';
 import type { OutlookClient } from '../client.js';
-import { briefDate, briefLine, briefResult, briefViewParam, spaced, workMeta } from './_hints.js';
+import { BRIEF_UNTITLED, spaced, workMeta } from './_hints.js';
+import { MAILBOX_WRITERS } from './_untrusted.js';
 import { stripOData, VIEWS } from '../view.js';
 import { fetchPage, nextLinkParam, plainCollection } from './_paging.js';
 
@@ -17,7 +18,10 @@ function collection(data: Page, raw: boolean): Record<string, unknown> {
 function briefTask(t: Record<string, unknown>): string {
   const due = t.DueDateTime as { DateTime?: string } | undefined;
   const status = typeof t.Status === 'string' && t.Status ? spaced(t.Status) : 'no status';
-  return briefLine(typeof t.Subject === 'string' ? t.Subject : undefined, briefDate(due?.DateTime), status);
+  return briefLine(
+    { title: typeof t.Subject === 'string' ? t.Subject : undefined, date: briefDate(due?.DateTime), status },
+    { untitled: BRIEF_UNTITLED },
+  );
 }
 
 export function registerDirectoryTools(server: McpServer, client: OutlookClient): void {
@@ -114,7 +118,7 @@ export function registerDirectoryTools(server: McpServer, client: OutlookClient)
       annotations: { readOnlyHint: true, openWorldHint: true },
       _meta: workMeta('whats-due', { canonical: true, aliases: ['tasks', 'to do', 'to-dos', 'due', 'deadlines'] }),
       inputSchema: z.object({
-        view: briefViewParam(VIEWS, 'A brief status is the task\'s own (not started, in progress, completed, …).'),
+        view: briefViewParam(VIEWS, 'A brief status is the task\'s own (not started, in progress, completed, …). A last line `-- more` means another page exists: re-ask without "brief" for its nextLink.'),
         limit: z.number().int().min(1).max(200).optional().describe('Max tasks (default 50)'),
         nextLink: nextLinkParam,
       }),
@@ -131,7 +135,9 @@ export function registerDirectoryTools(server: McpServer, client: OutlookClient)
           },
         },
       );
-      if (view === 'brief') return briefResult((data?.value ?? []).map(briefTask), Boolean(data?.['@odata.nextLink']));
+      if (view === 'brief') {
+        return briefResult((data?.value ?? []).map(briefTask), { more: Boolean(data?.['@odata.nextLink']), whoWrote: MAILBOX_WRITERS });
+      }
       return minifiedResult(collection(data, resolveView(view, VIEWS) === 'raw'));
     },
   );

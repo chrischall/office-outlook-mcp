@@ -6,6 +6,7 @@ import {
   confirmWrite,
   defineWrite,
   errorStatusOf,
+  registerWrite,
   McpToolError,
   minifiedResult,
 } from '@chrischall/mcp-utils';
@@ -15,7 +16,6 @@ import { workMeta } from './_hints.js';
 import { WELL_KNOWN } from './mail.js';
 import { folderId, readBack, unverified } from './rules.js';
 import { TIMEOUT_SENTENCE, writeOrUnknown, writeOrUnknownData } from './writes.js';
-import { registerGatedWrite, registerUngatedWrite } from './_write.js';
 
 /** The mailbox's top level: the parent of Inbox, Archive and the folders beside them. */
 const ROOT = 'msgfolderroot';
@@ -136,18 +136,16 @@ async function rulesUsing(client: OutlookClient, ids: string[]): Promise<string[
 }
 
 export function registerFolderTools(server: McpServer, client: OutlookClient): void {
-  registerUngatedWrite(
+  registerWrite(
     server,
-    {
+    defineWrite({
+      name: 'outlook_create_folder',
       description:
         'Create a mail folder: at the top level of the mailbox by default, or inside `parent`. Nothing reaches anyone else and an empty folder is easily deleted, so this does not ask for confirmation. Point rules or moves at the returned Id. ' +
         TIMEOUT_SENTENCE,
-      meta: workMeta('change', { aliases: ['new folder', 'add folder', 'make folder'] }),
-    },
-    {
-      name: 'outlook_create_folder',
+      _meta: workMeta('change', { aliases: ['new folder', 'add folder', 'make folder'] }),
       // Not gated as a single tool; in outlook_batch the batch's approval covers it.
-      description: 'Create a mail folder.',
+      gate: false,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: z.object({
         name: z.string().min(1).describe('Folder name'),
@@ -199,10 +197,12 @@ export function registerFolderTools(server: McpServer, client: OutlookClient): v
           return r.Id;
         },
       },
-    },
+    }),
   );
 
-  registerGatedWrite(server, workMeta('change', { aliases: ['rename folder', 'move folder'] }), defineWrite({
+  registerWrite(server, defineWrite({
+
+    _meta: workMeta('change', { aliases: ['rename folder', 'move folder'] }),
     name: 'outlook_update_folder',
     description:
       'Rename a mail folder, move it under another folder, or both. Its mail and subfolders go with it, and rules that file into it keep working. Outlook\'s own folders (Inbox, Archive, …) are refused. The result is verified by re-reading the folder. ' +

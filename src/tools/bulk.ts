@@ -28,6 +28,7 @@ import {
   reportProgress,
   throwIfCancelled,
   WriteOutcomeUnknownError,
+  messageOf,
 } from '@chrischall/mcp-utils';
 import { isCredentialFailure, type OutlookClient, type QueryParams } from '../client.js';
 import { workMeta } from './_hints.js';
@@ -371,8 +372,8 @@ export function registerBulkTools(server: McpServer, client: OutlookClient): voi
         } catch (e) {
           // Sent, but no answer: it may well have moved. Never retried.
           if (e instanceof WriteOutcomeUnknownError) return { kind: 'unknown', id: row.Id, error: e };
-          if (isCredentialFailure(e)) halted = e instanceof Error ? e.message : String(e);
-          return { kind: 'failed', id: row.Id, subject: clip(row.Subject), error: e instanceof Error ? e.message : String(e) };
+          if (isCredentialFailure(e)) halted = messageOf(e);
+          return { kind: 'failed', id: row.Id, subject: clip(row.Subject), error: messageOf(e) };
         } finally {
           done++;
           if (done % 25 === 0) await reportProgress(done, rows.length, `${done} of ${rows.length} moved`);

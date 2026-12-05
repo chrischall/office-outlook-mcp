@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
+  briefDate,
+  briefLine,
+  briefResult,
   currentCallSignal,
   expandPath,
   mapWithConcurrency,
@@ -13,6 +16,7 @@ import {
   resolveView,
   viewParam,
   McpToolError,
+  messageOf,
 } from '@chrischall/mcp-utils';
 import { blobStoreFromEnv, deliverFile, isHostedEnv, type BlobStore } from '@chrischall/mcp-utils/export';
 import {
@@ -22,7 +26,7 @@ import {
   type ConvertResult,
 } from '@chrischall/mcp-utils/convert';
 import { isCredentialFailure, type OutlookClient, type QueryParams } from '../client.js';
-import { briefDate, briefLine, briefResult, spaced, workMeta } from './_hints.js';
+import { BRIEF_UNTITLED, spaced, workMeta } from './_hints.js';
 import {
   addr,
   addrs,
@@ -47,7 +51,7 @@ import {
   type FromPosition,
 } from './_paging.js';
 import type { CallToolResult } from '@modelcontextprotocol/server';
-import { mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
+import { MAILBOX_WRITERS, mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
 import { readBody, readFormatParam, resolveFormat } from './_body.js';
 import { fetchItemAttachment, itemFileName, ItemTooLargeError } from './_itemattach.js';
 
@@ -135,8 +139,11 @@ function briefUnread(m: UnreadRow): string {
   const who = m.From ?? m.Sender;
   const sender = who?.EmailAddress?.Name || who?.EmailAddress?.Address;
   const kind = triageKind(m);
-  const title = sender ? `${sender}: ${m.Subject ?? '(no subject)'}` : m.Subject;
-  return briefLine(title, briefDate(m.ReceivedDateTime), kind === 'mail' ? 'unread' : spaced(kind));
+  const title = sender ? `${sender}: ${m.Subject ?? BRIEF_UNTITLED}` : m.Subject;
+  return briefLine(
+    { title, date: briefDate(m.ReceivedDateTime), status: kind === 'mail' ? 'unread' : spaced(kind) },
+    { untitled: BRIEF_UNTITLED },
+  );
 }
 
 function triageEvent(e: InviteEvent): Record<string, unknown> {
@@ -524,7 +531,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
           .enum(['brief'])
           .optional()
           .describe(
-            'Omit for the triage batch above. "brief": one line per message, `<sender>: <subject> — <received ISO time or "no date"> — <unread | meeting request | meeting cancelled | meeting response>`, at most 120 chars each, as `data` in the untrusted-content envelope; fetches no body and no invite; a line starting `-- ` is a note (`-- none` for an empty page; a title starting `-- ` or `\\` gets one leading `\\`); a last line `-- more` means another page exists (re-ask without "brief" for its nextLink / next_from).',
+            'Omit for the triage batch above. "brief": one line per message, `<sender>: <subject> — <received date (YYYY-MM-DD, in MCP_USER_TZ or the host zone) or "no date"> — <unread | meeting request | meeting cancelled | meeting response>`, at most 120 chars each, as `data` in the untrusted-content envelope; fetches no body and no invite; a line starting `-- ` is a note (`-- none` for an empty page; a title starting `-- ` or `\\` gets one leading `\\`); a last line `-- more` means another page exists (re-ask without "brief" for its nextLink / next_from).',
           ),
         folder: z.string().min(1).optional().describe('Folder id or well-known name (default "inbox")'),
         limit: z.number().int().min(1).max(50).optional().describe('Max messages (default 25, max 50)'),
@@ -585,7 +592,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
       const rows = page?.rows ?? listed;
       if (view === 'brief') {
         const more = page !== undefined ? page.has_more : Boolean(data?.['@odata.nextLink']);
-        return briefResult(rows.map(briefUnread), more);
+        return briefResult(rows.map(briefUnread), { more, whoWrote: MAILBOX_WRITERS });
       }
       const wantBody = includeBody !== false;
       const cap = maxBodyChars ?? 4000;
@@ -632,7 +639,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
           }
         } catch (e) {
           // One unreadable message must not cost the agent the whole batch.
-          item.error = e instanceof Error ? e.message : String(e);
+          item.error = messageOf(e);
         }
         return item;
       });
@@ -839,7 +846,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
           // The caller cancelling is not a conversion failure.
           if (currentCallSignal()?.aborted) throw e;
           // A corrupt file or a missing converter: answer as without conversion.
-          out.conversion_error = e instanceof Error ? e.message : String(e);
+          out.conversion_error = messageOf(e);
         }
         if (converted) {
           out.converted = {
@@ -867,7 +874,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
               if (currentCallSignal()?.aborted) throw e;
               // The converted content is already in hand: losing the original's
               // hand-over is not worth losing what the user can read now.
-              out.deliveryError = e instanceof Error ? e.message : String(e);
+              out.deliveryError = messageOf(e);
               out.hint = 'The original file could not be handed over (see deliveryError): only its converted content is returned. Open it in Outlook, or try again.';
             }
           } else {

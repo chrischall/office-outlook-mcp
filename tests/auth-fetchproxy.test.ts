@@ -73,12 +73,21 @@ describe('captureTokenViaFetchproxy', () => {
     expect(helloOpts().captureHeaders).toEqual([
       { host: 'outlook.cloud.microsoft', path: '/*', headerName: 'authorization' },
     ]);
-    expect(helloOpts().port).toBe(37_149);
+    // No port when OUTLOOK_WS_PORT is unset, so @fetchproxy/server's own
+    // `FETCHPROXY_WS_PORT ?? 37149` default applies (a literal 37149 here
+    // overrode FETCHPROXY_WS_PORT for no gain).
+    expect(helloOpts().port).toBeUndefined();
     expect(captureRequestHeader).toHaveBeenCalledTimes(1);
     expect(captureRequestHeader).toHaveBeenCalledWith(
       expect.objectContaining({ host: 'outlook.cloud.microsoft', headerName: 'authorization', timeoutMs: 30_000 }),
     );
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes OUTLOOK_WS_PORT through when it is set', async () => {
+    captureRequestHeader.mockResolvedValue(`Bearer ${FAKE_TOKEN}`);
+    await captureTokenViaFetchproxy({ OUTLOOK_WS_PORT: '40123' });
+    expect(helloOpts().port).toBe(40_123);
   });
 
   it('declares the same scope on every capture', async () => {

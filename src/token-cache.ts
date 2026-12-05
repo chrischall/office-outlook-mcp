@@ -1,6 +1,7 @@
 import {
   createFileStatePersistence,
   isBearerTokens,
+  reportCacheWriteFailure as sharedReportCacheWriteFailure,
   resolveStateFile,
   type BearerTokens,
   type SyncStatePersistence,
@@ -57,14 +58,9 @@ export function createTokenCache(
 /**
  * Report a cache write that failed. Not fatal — the token is re-capturable —
  * but worth saying, because a read-only data dir otherwise looks exactly like a
- * server that simply never caches.
- *
- * stderr only; stdout is the JSON-RPC channel.
+ * server that simply never caches. stderr only; stdout is the JSON-RPC channel.
  */
-export function reportCacheWriteFailure(err: unknown): void {
-  const detail = err instanceof Error ? err.message : String(err);
-  console.error(
-    `[office-outlook-mcp] could not cache the access token (${detail}); continuing ` +
-      'without the cache — every restart will re-capture from the browser.',
-  );
-}
+export const reportCacheWriteFailure = sharedReportCacheWriteFailure('office-outlook-mcp', {
+  what: 'the access token',
+  consequence: 're-capture from the browser',
+});

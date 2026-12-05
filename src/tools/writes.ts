@@ -11,13 +11,14 @@ import {
   mapWithConcurrency,
   McpToolError,
   minifiedResult,
+  registerWrite,
   unknownOutcomeReason,
   writeOrUnknown as runWriteOrUnknown,
   WriteOutcomeUnknownError,
+  messageOf,
 } from '@chrischall/mcp-utils';
 import { isCredentialFailure, type OutlookClient } from '../client.js';
 import { workMeta } from './_hints.js';
-import { registerGatedWrite } from './_write.js';
 import { mailboxTimeZone } from '../timezone.js';
 import { cappedRecipients, MAX_RECIPIENTS } from '../view.js';
 import {
@@ -599,7 +600,9 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
     },
   );
 
-  registerGatedWrite(server, workMeta('change'), defineWrite({
+  registerWrite(server, defineWrite({
+
+    _meta: workMeta('change'),
     name: 'outlook_mark_read',
     description:
       'Mark a message read or unread. The result is verified by re-reading the message — a 2xx alone is not proof it persisted.',
@@ -638,7 +641,9 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
     render: minifiedResult,
   }));
 
-  registerGatedWrite(server, workMeta('change', { aliases: ['flag', 'categorize'] }), defineWrite({
+  registerWrite(server, defineWrite({
+
+    _meta: workMeta('change', { aliases: ['flag', 'categorize'] }),
     name: 'outlook_update_message',
     description:
       'Flag, categorise and/or mark read up to 50 messages at once — the filing step of the triage loop (outlook_list_unread_messages → act → update). `flag`: "flagged", "complete" or "none". `categories` replaces a message\'s categories; `addCategories`/`removeCategories` edit each message\'s current list instead (names from outlook_list_categories). Duplicate ids are collapsed, so each message is written once. Each id gets its own result `{ id, ok, error? }`, verified against what Outlook stored; one failure does not stop the rest, but a rejected or missing credential fails the whole call. Only your mailbox changes — nobody is notified.',
@@ -727,7 +732,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
           // A rejected or missing credential fails every id alike: stop and say so once.
           if (isCredentialFailure(e)) throw e;
           // PATCH is idempotent, so a failed id is safe to send again as-is.
-          return { id, ok: false, error: e instanceof Error ? e.message : String(e) };
+          return { id, ok: false, error: messageOf(e) };
         }
       });
       const updated = results.filter((r) => r.ok).length;
@@ -736,7 +741,9 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
     render: minifiedResult,
   }));
 
-  registerGatedWrite(server, workMeta('change', { aliases: ['file', 'archive'] }), defineWrite({
+  registerWrite(server, defineWrite({
+
+    _meta: workMeta('change', { aliases: ['file', 'archive'] }),
     name: 'outlook_move_message',
     description:
       'Move a message to another folder (e.g. "archive", "deleteditems", or a folder id from outlook_list_folders). Moving assigns a NEW message id, which is returned.',
@@ -1306,7 +1313,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
           responded: null,
           eventId: id,
           sentResponse: notify,
-          warning: `Outlook accepted the response but re-reading the event failed (${e instanceof Error ? e.message : String(e)}), so it is unverified.`,
+          warning: `Outlook accepted the response but re-reading the event failed (${messageOf(e)}), so it is unverified.`,
           inviteMessage: INVITE_FILED_NOTE,
         });
       }
@@ -1413,7 +1420,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         return minifiedResult({
           deleted: null,
           ...base,
-          warning: `Outlook accepted the delete but re-reading the event failed (${e instanceof Error ? e.message : String(e)}), so it is unverified.`,
+          warning: `Outlook accepted the delete but re-reading the event failed (${messageOf(e)}), so it is unverified.`,
         });
       }
       return minifiedResult({
@@ -1541,7 +1548,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
           return { ok: true, created, after, attached: att.attached };
         } catch (e) {
           const what = `your comment${mode === 'forward' || adding ? ' and recipients' : ''}`;
-          const reason = e instanceof Error ? e.message : String(e);
+          const reason = messageOf(e);
           // A rejected or missing credential is not about this draft: every
           // next call fails the same way, so it stays the tool error — with
           // the draft id in it, so a retry does not leave a second draft.

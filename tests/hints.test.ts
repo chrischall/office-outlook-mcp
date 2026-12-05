@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 import { createTestHarness } from '@chrischall/mcp-utils/test';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerMailTools } from '../src/tools/mail.js';
@@ -183,8 +187,8 @@ describe('_meta.mint on tools/list', () => {
   });
 });
 
-/** A brief line: `title — <ISO date | no date> — <status>`, at most 120 chars. */
-const BRIEF = /^.+ — (\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?|no date) — .+$/;
+/** A brief line: `title — <YYYY-MM-DD | no date> — <status>`, at most 120 chars (the mcp-host contract). */
+const BRIEF = /^.+ — (\d{4}-\d{2}-\d{2}|no date) — .+$/;
 
 function expectBrief(text: string, count: number) {
   const lines = text.split('\n');
@@ -233,13 +237,15 @@ describe('view: brief on the canonical reads', () => {
     const res = await h.callTool('outlook_list_events', { start: '2026-11-05T00:00:00Z', end: '2026-11-07T00:00:00Z', view: 'brief' });
     await h.close();
     const lines = expectBrief(briefOf(res), 4);
-    expect(lines[0]).toBe('Weekly sync — 2026-11-05T09:00:00 — accepted');
-    expect(lines[1]).toBe('Design review — 2026-11-05T13:30:00 — cancelled');
-    expect(lines[2]).toMatch(/^Planning .*… — 2026-11-06T10:00:00 — not responded$/);
+    expect(lines[0]).toBe('Weekly sync — 2026-11-05 — accepted');
+    expect(lines[1]).toBe('Design review — 2026-11-05 — cancelled');
+    expect(lines[2]).toMatch(/^Planning .*… — 2026-11-06 — not responded$/);
     expect(lines[3]).toBe('Own hold — no date — organizer');
   });
 
   it('unread mail answers one line per message without fetching any body', async () => {
+    // A zoned instant is dated in the user's zone (MCP_USER_TZ), never UTC by accident.
+    vi.stubEnv('MCP_USER_TZ', 'UTC');
     const get = vi.fn(async () => ({
       value: [
         { Id: 'm1', Subject: 'Quarterly numbers', ReceivedDateTime: '2026-11-04T08:15:00Z', From: { EmailAddress: { Name: 'Sam Example', Address: 'sam@example.test' } } },
@@ -251,8 +257,8 @@ describe('view: brief on the canonical reads', () => {
     const res = await h.callTool('outlook_list_unread_messages', { view: 'brief' });
     await h.close();
     const lines = expectBrief(briefOf(res), 3);
-    expect(lines[0]).toBe('Sam Example: Quarterly numbers — 2026-11-04T08:15:00Z — unread');
-    expect(lines[1]).toBe('org@example.test: Offsite — 2026-11-04T07:00:00Z — meeting request');
+    expect(lines[0]).toBe('Sam Example: Quarterly numbers — 2026-11-04 — unread');
+    expect(lines[1]).toBe('org@example.test: Offsite — 2026-11-04 — meeting request');
     expect(lines[2]).toBe('Pat: line one line two — no date — unread');
     // The listing only: no per-message body or invite fetch.
     expect(get).toHaveBeenCalledTimes(1);
@@ -269,7 +275,7 @@ describe('view: brief on the canonical reads', () => {
     const res = await h.callTool('outlook_list_tasks', { view: 'brief' });
     await h.close();
     const lines = expectBrief(briefOf(res), 2);
-    expect(lines[0]).toBe('Submit expenses — 2026-11-07T00:00:00 — not started');
+    expect(lines[0]).toBe('Submit expenses — 2026-11-07 — not started');
     expect(lines[1]).toBe('Review draft — no date — completed');
   });
 
@@ -283,7 +289,7 @@ describe('view: brief on the canonical reads', () => {
     const events = briefOf(await h.callTool('outlook_list_events', { start: '2026-11-05T00:00:00Z', end: '2026-11-06T00:00:00Z', view: 'brief' }));
     const tasks = briefOf(await h.callTool('outlook_list_tasks', { view: 'brief' }));
     await h.close();
-    expect(expectBrief(events, 2)).toEqual(['Focus time — 2026-11-05T15:00:00 — scheduled', '(no subject) — no date — scheduled']);
+    expect(expectBrief(events, 2)).toEqual(['Focus time — 2026-11-05 — scheduled', '(no subject) — no date — scheduled']);
     expect(expectBrief(tasks, 1)).toEqual(['(no subject) — no date — no status']);
   });
 
@@ -368,7 +374,7 @@ describe('view: brief never silently drops a page', () => {
     const h = await harness({ get } as unknown as OutlookClient);
     const res = await h.callTool('outlook_list_events', { start: '2026-11-05T00:00:00Z', end: '2026-11-07T00:00:00Z', view: 'brief' });
     await h.close();
-    expect(briefOf(res).split('\n')).toEqual(['Weekly sync — 2026-11-05T09:00:00 — accepted', '-- more']);
+    expect(briefOf(res).split('\n')).toEqual(['Weekly sync — 2026-11-05 — accepted', '-- more']);
   });
 
   it('tasks append a `-- more` note when Outlook has another page', async () => {

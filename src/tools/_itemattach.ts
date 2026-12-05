@@ -8,7 +8,7 @@
  * as JSON. An attached email's own attachments stay inside its MIME: nothing
  * here recurses into them.
  */
-import { currentCallSignal, errorKindOf } from '@chrischall/mcp-utils';
+import { currentCallSignal, errorKindOf, messageOf } from '@chrischall/mcp-utils';
 import { isCredentialFailure, type OutlookClient } from '../client.js';
 
 export type ItemFormat = 'eml' | 'ics' | 'vcf' | 'json';
@@ -65,8 +65,6 @@ function itemTypeOf(odataType: unknown): ItemType {
   return 'item';
 }
 
-const short = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 /**
  * Fetch the attached item at `path` (`…/attachments/{id}`). Throws
  * {@link ItemTooLargeError} over `maxBytes`, a fatal error as it came, and
@@ -95,7 +93,7 @@ export async function fetchItemAttachment(
   } catch (e) {
     if (isFatal(e)) throw e;
     if (errorKindOf(e) === 'too_large') throw new ItemTooLargeError('over the cap');
-    rawWhy = short(e);
+    rawWhy = messageOf(e);
   }
 
   let item: unknown;
@@ -106,7 +104,7 @@ export async function fetchItemAttachment(
     item = full?.Item;
   } catch (e) {
     if (isFatal(e)) throw e;
-    throw new Error(`attached Outlook item could not be saved: ${rawWhy}; reading it as JSON also failed: ${short(e)}`);
+    throw new Error(`attached Outlook item could not be saved: ${rawWhy}; reading it as JSON also failed: ${messageOf(e)}`);
   }
   if (item === null || typeof item !== 'object') {
     throw new Error(`attached Outlook item could not be saved: ${rawWhy}; Outlook returned no item to save as JSON`);

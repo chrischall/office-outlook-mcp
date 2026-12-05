@@ -99,6 +99,7 @@ describe('token cache', () => {
     reportCacheWriteFailure('not an error');
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy.mock.calls[0][0]).toContain('read-only fs');
+    expect(spy.mock.calls[0][0]).toMatch(/^\[office-outlook-mcp\] could not cache the access token .*re-capture from the browser/);
     spy.mockRestore();
   });
 });
