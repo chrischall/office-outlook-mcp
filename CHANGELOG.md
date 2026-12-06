@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.1](https://github.com/chrischall/office-outlook-mcp/compare/v0.16.0...v0.16.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#155](https://github.com/chrischall/office-outlook-mcp/issues/155)) ([2e0b2ce](https://github.com/chrischall/office-outlook-mcp/commit/2e0b2ce4e4177ec4e35a9c0bcb51b331c8866af0))
+* **deps:** bump @azure/msal-node from 7.2.3 to 7.2.4 in the production-dependencies group ([#159](https://github.com/chrischall/office-outlook-mcp/issues/159)) ([d18dba5](https://github.com/chrischall/office-outlook-mcp/commit/d18dba5974f9c1b03cd185695141babbf877d924))
+* **deps:** bump mcp-utils to 3.13.1 and address 3.13 kit review follow-ups ([#158](https://github.com/chrischall/office-outlook-mcp/issues/158)) ([c45b724](https://github.com/chrischall/office-outlook-mcp/commit/c45b7244cd62a16cabbe9f351043ddf9781abdcb))
+
 ## [0.16.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.15.0...v0.16.0) (2026-12-04)
 
 
