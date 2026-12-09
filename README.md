@@ -113,7 +113,7 @@ Everything is optional — with nothing set, the server captures from the browse
 | `OUTLOOK_API_BASE` | Override the REST base URL. Defaults to `https://outlook.office.com/api/v2.0`. |
 | `OUTLOOK_WS_PORT` | fetchproxy concentrator port. Unset, fetchproxy's own default applies (`FETCHPROXY_WS_PORT`, else `37149`, the fleet-wide shared port). |
 | `OUTLOOK_WEB_HOST` | Which Outlook Web host your signed-in tab is on: `outlook.cloud.microsoft` (default) or `outlook.office.com` for a tenant still on the legacy app. Only this one host is declared to the bridge — see [Pairing](#pairing). |
-| `OUTLOOK_CAPTURE_TIMEOUT` | Seconds to wait for the tab to make a readable request. Defaults to `30`. |
+| `OUTLOOK_CAPTURE_TIMEOUT` | Seconds to wait for the tab to make a readable request. Defaults to `30`. A first window that sees nothing is retried once (at most 10 s more, nudging the tab with a harmless request); then the call fails with `[token_capture_failed]`, naming the host it looked for and the one next step. A token already captured is cached with its expiry (`OUTLOOK_TOKEN_CACHE`) and reused until then. |
 | `OUTLOOK_TOKEN_CACHE` | `false` to stop caching the token between runs. |
 | `OUTLOOK_TOKEN_FILE` | Path to the cached token. Defaults to `~/.office-outlook-mcp/token.json`. |
 | `OUTLOOK_ATTACHMENT_ROOTS` | Folders a local install may attach files from, separated by `:` (`;` on Windows); `~` is your home folder. Defaults to your home folder. Hidden files and folders are never attached. See [Attaching files](#attaching-files). |
@@ -560,6 +560,31 @@ including an `outlook_create_folder`, which on its own does not ask.
   is sent as formatted HTML (bold, lists, links, headings, quotes, code), and
   is cheaper for an agent to write than HTML. Raw HTML in it is escaped. A
   formatted reply is drafted, filled in and sent in the same one call.
+- **Folders** are taken as an id, a well-known name or a slash path:
+  `"Inbox/Dev/Jira"`, case-insensitive, in `outlook_list_messages`,
+  `outlook_list_unread_messages`, `outlook_export_messages`, `outlook_move_message`,
+  `outlook_move_messages`, `outlook_create_folder`, `outlook_update_folder`,
+  `outlook_delete_folder` and rules. A missing segment is named with the
+  folders that are there. `outlook_list_folders` with `recursive: true` (or
+  `view: "tree"`) returns every folder beneath `parent` (the whole mailbox by
+  default) in one call, each with its `Path`, `Id` and `Total`.
+- **Unknown arguments are rejected** on every tool, naming the bad key, the
+  nearest valid one (`parentFolderId` -> `parent`) and the keys the tool takes,
+  instead of being silently dropped.
+- **Tables.** `format: "html"` is sent exactly as written, so `<table>`,
+  inline `color` / `background-color` styles and `colspan` reach the recipient
+  (the confirmation preview shows the final HTML). Reading back, `format:
+  "html"` is sanitised and drops styles and `colspan`; `view: "raw"` shows what
+  is stored. Or skip the HTML: `outlook_send_message`, `outlook_create_draft`,
+  `outlook_update_draft` and `outlook_reply` take
+  `table: {headers, rows, colspanRows?}`, with each cell a string or
+  `{text, href?, color?}` and each `colspanRows` entry `{afterRow, text, color?}`
+  (`afterRow` counts body rows above it; 0 is first). It renders as a real
+  `<table>` with a `<th>` header row after the body. Only these tags are
+  emitted: `table thead tbody tr th td a`; attributes `style href colspan`;
+  style properties `border-collapse border padding text-align color
+  background-color`. Colours must be a name, hex or `rgb()`; links http(s) or
+  mailto.
 - `outlook_list_events` uses the calendar *view*, which expands recurring
   series. `/me/events` does not, which is why it is not exposed as-is.
 - Time zones are **Windows** names (`Eastern Standard Time`), not IANA.

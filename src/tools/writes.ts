@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { renderTable } from './_table.js';
+import { resolveFolder } from './_folderpath.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
   CONFIRM_FLOW_SENTENCE,
@@ -49,7 +51,8 @@ import {
   unchangedSettings,
   type EventSettings,
 } from './_eventSettings.js';
-import { composeBody, htmlAliasParam, resolveFormat, textAsHtml, writeFormatParam, type BodyFormat } from './_body.js';
+import { tableParam, type TableSpec } from './_table.js';
+import { bodyHtml, composeBody, htmlAliasParam, resolveFormat, textAsHtml, writeFormatParam, type BodyFormat } from './_body.js';
 import {
   attachAndVerify,
   attachmentBinding,
@@ -78,8 +81,8 @@ export function toRecipients(list: string[] | undefined): { EmailAddress: { Addr
  * Body shape for a message. Plain text by default — an agent composing prose
  * should not have to emit HTML — or Markdown sent as formatted HTML.
  */
-function messageBody(subject: string, body: string, format: BodyFormat) {
-  return { Subject: subject, Body: composeBody(body, format) };
+function messageBody(subject: string, body: string, format: BodyFormat, table?: TableSpec) {
+  return { Subject: subject, Body: composeBody(body, format, table) };
 }
 
 /**
@@ -278,13 +281,15 @@ function bodyWithComment(
   body: { ContentType?: string; Content?: string } | undefined,
   comment: string,
   format: BodyFormat,
+  table?: TableSpec,
 ): { ContentType: string; Content: string } {
   const existing = body?.Content ?? '';
   const isHtml = body?.ContentType?.toLowerCase() === 'html';
-  if (!isHtml && format === 'text') {
+  if (!isHtml && format === 'text' && table === undefined) {
     return { ContentType: 'Text', Content: existing ? `${comment}\n\n${existing}` : comment };
   }
-  const block = `${format === 'text' ? `<div>${textAsHtml(comment)}</div>` : composeBody(comment, format).Content}<br>`;
+  const text = format === 'text' ? (comment === '' ? '' : `<div>${textAsHtml(comment)}</div>`) : bodyHtml(comment, format);
+  const block = `${text}${table === undefined ? '' : renderTable(table)}<br>`;
   if (!isHtml) return { ContentType: 'HTML', Content: existing ? `${block}<div>${textAsHtml(existing)}</div>` : block };
   const open = /<body[^>]*>/i.exec(existing);
   const Content = open
@@ -455,19 +460,20 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         body: z.string().describe('Message body'),
         format: writeFormatParam,
         html: htmlAliasParam,
+        table: tableParam,
         saveToSentItems: z.boolean().optional().describe('Keep a copy in Sent Items (default true)'),
         attachments: attachmentsParam,
         confirmToken: confirmTokenParam,
       }),
     },
-    async ({ to, cc, bcc, subject, body, format, html, saveToSentItems, attachments, confirmToken }, ctx) => {
+    async ({ to, cc, bcc, subject, body, format, html, table, saveToSentItems, attachments, confirmToken }, ctx) => {
       const files = await prepareAttachments(attachments, attachOpts);
       if (files.length) {
-        return sendWithAttachments({ to, cc, bcc, subject, body, format, html, saveToSentItems, confirmToken }, files, ctx);
+        return sendWithAttachments({ to, cc, bcc, subject, body, format, html, table, saveToSentItems, confirmToken }, files, ctx);
       }
       const payload = {
         Message: {
-          ...messageBody(subject, body, resolveFormat(format, html)),
+          ...messageBody(subject, body, resolveFormat(format, html), table),
           ToRecipients: toRecipients(to),
           ...(cc?.length ? { CcRecipients: toRecipients(cc) } : {}),
           ...(bcc?.length ? { BccRecipients: toRecipients(bcc) } : {}),
@@ -502,14 +508,14 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
   async function sendWithAttachments(
     a: {
       to?: string[]; cc?: string[]; bcc?: string[]; subject: string; body: string;
-      format?: BodyFormat; html?: boolean; saveToSentItems?: boolean; confirmToken?: string;
+      format?: BodyFormat; html?: boolean; table?: TableSpec; saveToSentItems?: boolean; confirmToken?: string;
     },
     files: PreparedAttachment[],
     ctx: Parameters<typeof confirmWrite>[0],
   ) {
     await requireScopes(client, ['Mail.ReadWrite', 'Mail.Send'], 'attach files and send them');
     const message = {
-      ...messageBody(a.subject, a.body, resolveFormat(a.format, a.html)),
+      ...messageBody(a.subject, a.body, resolveFormat(a.format, a.html), a.table),
       ToRecipients: toRecipients(a.to),
       ...(a.cc?.length ? { CcRecipients: toRecipients(a.cc) } : {}),
       ...(a.bcc?.length ? { BccRecipients: toRecipients(a.bcc) } : {}),
@@ -577,13 +583,14 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         body: z.string().describe('Message body'),
         format: writeFormatParam,
         html: htmlAliasParam,
+        table: tableParam,
         attachments: attachmentsParam,
         confirmToken: confirmTokenParam.describe('Only with `attachments`: the token from the preview'),
       }),
     },
-    async ({ to, cc, subject, body, format, html, attachments, confirmToken }, ctx) => {
+    async ({ to, cc, subject, body, format, html, table, attachments, confirmToken }, ctx) => {
       const payload = {
-        ...messageBody(subject, body, resolveFormat(format, html)),
+        ...messageBody(subject, body, resolveFormat(format, html), table),
         ToRecipients: toRecipients(to),
         ...(cc?.length ? { CcRecipients: toRecipients(cc) } : {}),
       };
@@ -786,11 +793,11 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       destination: z
         .string()
         .min(1)
-        .describe('Destination folder id or well-known name (e.g. "archive")'),
+        .describe('Destination folder id, well-known name or slash path (e.g. "archive", "Inbox/Dev/Jira")'),
     }),
-    plan: ({ id, destination }) => {
+    plan: async ({ id, destination }) => {
       const path = `${messagePath(id)}/move`;
-      const payload = { DestinationId: destination };
+      const payload = { DestinationId: await resolveFolder(client, destination) };
       return {
         gate: {
           action: 'mail.move',
@@ -1545,6 +1552,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         mode: z.enum(['reply', 'replyAll', 'forward']).describe('reply (sender only), replyAll, or forward'),
         comment: z.string().describe('Your text, placed above the quoted original'),
         format: writeFormatParam,
+        table: tableParam,
         to: recipientList.describe('Forward recipients\' email addresses (forward only, required there)'),
         cc: recipientList.describe('Extra Cc addresses, added to the ones Outlook keeps (reply-all keeps the thread\'s Cc)'),
         bcc: recipientList.describe('Bcc addresses to add'),
@@ -1556,7 +1564,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         confirmToken: confirmTokenParam,
       }),
     },
-    async ({ messageId, mode, comment, format, to, cc, bcc, draftOnly, attachments, confirmToken }, ctx) => {
+    async ({ messageId, mode, comment, format, table, to, cc, bcc, draftOnly, attachments, confirmToken }, ctx) => {
       const commentFormat = resolveFormat(format, undefined);
       if (mode === 'forward' && !to?.length) {
         throw new McpToolError('A forward needs at least one recipient.', {
@@ -1588,7 +1596,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       // The same goes for a formatted comment: the send endpoints insert the
       // comment as plain text, so it is written into a draft as HTML instead.
       // And for files, which can only be added to a draft.
-      const viaDraft = adding || commentFormat !== 'text' || files.length > 0;
+      const viaDraft = adding || commentFormat !== 'text' || table !== undefined || files.length > 0;
       // Outlook's own entries are kept as they are (with their display
       // names); only addresses not already there are appended.
       const merged = (have: Address[] | undefined, extra: string[]) => {
@@ -1630,7 +1638,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         }
         try {
           const after = await client.write<DraftReply | undefined>('PATCH', messagePath(created.Id), {
-            Body: bodyWithComment(created.Body, comment, commentFormat),
+            Body: bodyWithComment(created.Body, comment, commentFormat, table),
             ...forwardTo,
             ...addedRecipients(created),
           });

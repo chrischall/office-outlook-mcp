@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { resolveFolder, resolveFolderOpt } from './_folderpath.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
   CONFIRM_FLOW_SENTENCE,
@@ -153,10 +154,10 @@ export function registerFolderTools(server: McpServer, client: OutlookClient): v
           .string()
           .min(1)
           .optional()
-          .describe('Folder id or well-known name (e.g. "inbox") to create it inside. Omit for the top level.'),
+          .describe('Folder id, well-known name (e.g. "inbox") or slash path ("Inbox/Dev") to create it inside. Omit for the top level.'),
       }),
-      plan: ({ name, parent }) => {
-        const path = `${folderPath(parent ?? ROOT)}/childfolders`;
+      plan: async ({ name, parent }) => {
+        const path = `${folderPath((await resolveFolderOpt(client, parent)) ?? ROOT)}/childfolders`;
         const body = { DisplayName: name };
         return {
           gate: {
@@ -209,19 +210,20 @@ export function registerFolderTools(server: McpServer, client: OutlookClient): v
       TIMEOUT_SENTENCE,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     inputSchema: z.object({
-      id: z.string().min(1).describe('Folder Id from outlook_list_folders'),
+      id: z.string().min(1).describe('Folder Id from outlook_list_folders, or a slash path ("Inbox/Dev/Jira")'),
       name: z.string().min(1).optional().describe('New name'),
       parent: z
         .string()
         .min(1)
         .optional()
-        .describe('Folder id or well-known name to move it into; "msgfolderroot" is the top level'),
+        .describe('Folder id, well-known name or slash path to move it into; "msgfolderroot" is the top level'),
     }),
-    plan: async ({ id, name, parent }) => {
+    plan: async ({ id: ref, name, parent }) => {
       if (name === undefined && parent === undefined) {
         throw new McpToolError('Nothing to change on this folder.', { hint: 'Pass `name`, `parent` or both.' });
       }
-      refuseWellKnown(id, 'renamed or moved');
+      refuseWellKnown(ref, 'renamed or moved');
+      const id = await resolveFolder(client, ref);
       if (parent !== undefined && parent === id) {
         throw new McpToolError('A folder cannot be moved into itself.', { hint: 'Pick a different `parent`.' });
       }
@@ -291,12 +293,13 @@ export function registerFolderTools(server: McpServer, client: OutlookClient): v
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       _meta: workMeta('change', { aliases: ['remove folder'] }),
       inputSchema: z.object({
-        id: z.string().min(1).describe('Folder Id from outlook_list_folders'),
+        id: z.string().min(1).describe('Folder Id from outlook_list_folders, or a slash path ("Inbox/Dev/Jira")'),
         confirmToken: confirmTokenParam,
       }),
     },
-    async ({ id, confirmToken }, ctx) => {
-      refuseWellKnown(id, 'deleted');
+    async ({ id: ref, confirmToken }, ctx) => {
+      refuseWellKnown(ref, 'deleted');
+      const id = await resolveFolder(client, ref);
       const current = await readFolder(client, id);
       const label = current.DisplayName ?? id;
       const tree = await subtree(client, { ...current, Id: current.Id ?? id });

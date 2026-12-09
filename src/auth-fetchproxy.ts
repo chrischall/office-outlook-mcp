@@ -26,7 +26,7 @@
  * hard error with actionable guidance rather than a fallback.
  */
 import { captureBearerHeader, createFetchproxyTransport, type CaptureTransport } from '@chrischall/mcp-utils/fetchproxy';
-import { readEnvVar, readPortEnv, readTtlMsEnv } from '@chrischall/mcp-utils';
+import { McpToolError, readEnvVar, readPortEnv, readTtlMsEnv } from '@chrischall/mcp-utils';
 import { PACKAGE_NAME, VERSION } from './version.js';
 
 export { stripBearer } from '@chrischall/mcp-utils/fetchproxy';
@@ -105,20 +105,50 @@ export function captureHost(env: NodeJS.ProcessEnv = process.env): OutlookWebHos
  */
 const DEFAULT_CAPTURE_WINDOW_MS = 30_000;
 
+/** The retry waits at most this long: both attempts must fit in a client's ~60 s request timeout. */
+const RETRY_WINDOW_MS = 10_000;
+
 /**
  * Build the capture transport through this module's import binding, so the
  * test can stand in for the bridge. mcp-utils' own default calls its internal
  * reference, which a module mock cannot reach.
+ *
+ * With `nudgeHost`, the transport also asks the tab for a harmless page the
+ * moment the capture listener is up. An idle background tab makes no request
+ * of its own, so this gives the listener something to see; a bridge with no
+ * `fetch` verb, or a nudge that fails, costs nothing - the capture just waits
+ * out its window as it always did.
  */
-const createCaptureTransport = (opts: Parameters<typeof createFetchproxyTransport>[0]): CaptureTransport =>
-  createFetchproxyTransport<CaptureTransport>(opts);
+function transportFactory(nudgeHost: string | undefined) {
+  return (opts: Parameters<typeof createFetchproxyTransport>[0]): CaptureTransport => {
+    const transport = createFetchproxyTransport<CaptureTransport>(opts);
+    if (nudgeHost === undefined) return transport;
+    const server = transport.server as unknown as {
+      captureRequestHeader: (o: unknown) => Promise<unknown>;
+      fetch?: (url: string, init?: unknown) => Promise<unknown>;
+    };
+    const nudge = () => {
+      try {
+        void Promise.resolve(server.fetch?.(`https://${nudgeHost}/owa/`, { method: 'GET' })).catch(() => {});
+      } catch {
+        /* a bridge without the verb: nothing to do */
+      }
+    };
+    return {
+      start: () => transport.start(),
+      close: () => transport.close(),
+      server: {
+        captureRequestHeader: ((o: unknown) => {
+          const pending = server.captureRequestHeader(o);
+          nudge();
+          return pending;
+        }) as CaptureTransport['server']['captureRequestHeader'],
+      },
+    };
+  };
+}
 
-/**
- * Capture an Outlook access token from the user's signed-in browser tab on
- * `captureHost(env)`. Returns the bare token (no `Bearer ` prefix).
- */
-export async function captureTokenViaFetchproxy(env: NodeJS.ProcessEnv = process.env): Promise<string> {
-  const host = captureHost(env);
+async function captureOnce(env: NodeJS.ProcessEnv, host: OutlookWebHost, windowMs: number, nudge: boolean): Promise<string> {
   // `captureBearerHeader` declares only `capture_request_header` beside the
   // `fetch` base verb, derives the bridge deadline from the window (window +
   // 15 s, never under 30 s) so a raised window is not cut off early, starts the
@@ -132,17 +162,66 @@ export async function captureTokenViaFetchproxy(env: NodeJS.ProcessEnv = process
     // server-side `fetch` the bridge never sees. (The apex `cloud.microsoft` /
     // `office.com` once declared here granted the whole of Microsoft 365.)
     domains: [host],
-    // Read per capture, not at import, so the env this server was given wins.
-    windowMs: readTtlMsEnv('OUTLOOK_CAPTURE_TIMEOUT', DEFAULT_CAPTURE_WINDOW_MS, { env }),
+    windowMs,
     port: getWsPort(env),
     serverName: PACKAGE_NAME,
     version: VERSION,
     what: 'an Outlook token',
-    guidance:
-      `Open a signed-in Outlook tab on ${host}, leave it in the foreground for a ` +
-      'moment so the page makes a request, and retry. If your Outlook is on the ' +
-      `other host (${OUTLOOK_WEB_HOSTS.filter((h) => h !== host).join(', ')}), set ` +
-      'OUTLOOK_WEB_HOST to it.',
-    createTransport: createCaptureTransport,
+    guidance: nextStep(host),
+    createTransport: transportFactory(nudge ? host : undefined),
   });
+}
+
+/** The one thing to do when no token could be captured. */
+function nextStep(host: OutlookWebHost): string {
+  return (
+    `Open a signed-in Outlook tab on ${host}, leave it in the foreground for a ` +
+    'moment so the page makes a request, and retry. If your Outlook is on the ' +
+    `other host (${OUTLOOK_WEB_HOSTS.filter((h) => h !== host).join(', ')}), set ` +
+    'OUTLOOK_WEB_HOST to it.'
+  );
+}
+
+/** The capture ran twice and saw no token. `code` is the stable, matchable name. */
+export class TokenCaptureError extends McpToolError {
+  readonly code = 'token_capture_failed';
+  constructor(message: string, hint: string) {
+    super(`[token_capture_failed] ${message}`, { hint, kind: 'no_credential' });
+    this.name = 'TokenCaptureError';
+  }
+}
+
+const isCaptureFailure = (e: unknown): boolean => e instanceof Error && /could not capture/.test(e.message);
+
+/**
+ * Capture an Outlook access token from the user's signed-in browser tab on
+ * `captureHost(env)`. Returns the bare token (no `Bearer ` prefix).
+ *
+ * A token already captured is reused by the caller (`token-cache.ts` keeps it
+ * with its expiry); this only runs when there is none. A first window that
+ * sees no request is retried ONCE, shorter and with a nudge to the tab, before
+ * failing with a stable `token_capture_failed` error that names the host
+ * looked for and the one next step.
+ */
+export async function captureTokenViaFetchproxy(env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const host = captureHost(env);
+  // Read per capture, not at import, so the env this server was given wins.
+  const windowMs = readTtlMsEnv('OUTLOOK_CAPTURE_TIMEOUT', DEFAULT_CAPTURE_WINDOW_MS, { env });
+  try {
+    return await captureOnce(env, host, windowMs, false);
+  } catch (first) {
+    if (!isCaptureFailure(first)) throw first;
+    const retryMs = Math.min(windowMs, RETRY_WINDOW_MS);
+    try {
+      return await captureOnce(env, host, retryMs, true);
+    } catch (second) {
+      if (!isCaptureFailure(second)) throw second;
+      const waited = Math.round((windowMs + retryMs) / 1000);
+      throw new TokenCaptureError(
+        `Could not capture an Outlook token: no signed-in tab on ${host} made a request we could read ` +
+          `(2 attempts, ${waited}s in total; the second nudged the tab). ${(second as Error).message}`,
+        nextStep(host),
+      );
+    }
+  }
 }

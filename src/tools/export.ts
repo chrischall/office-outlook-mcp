@@ -44,6 +44,7 @@
  * Records are committed a group at a time (attachment bytes are held in memory
  * until then), with the budget and cancellation checked between groups.
  */
+import { resolveFolder } from './_folderpath.js';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1092,7 +1093,7 @@ export function registerExportTools(server: McpServer, client: OutlookClient, op
           .string()
           .min(1)
           .optional()
-          .describe('Well-known folder name (inbox, sentitems, archive, …) or folder id; "all" exports the whole mailbox. Default inbox. Ignored with `search` (a search spans the mailbox).'),
+          .describe('Well-known folder name (inbox, sentitems, archive, …), folder id or slash path ("Inbox/Dev/Jira", case-insensitive); "all" exports the whole mailbox. Default inbox. Ignored with `search` (a search spans the mailbox).'),
         since: z.string().min(1).optional().describe('Only mail received at or after this ISO 8601 time (no zone = UTC)'),
         until: z.string().min(1).optional().describe('Only mail received before this ISO 8601 time (no zone = UTC)'),
         search: z.string().min(1).optional().describe('Full-text search across the mailbox ($search); results are in relevance order, not by date'),
@@ -1122,7 +1123,10 @@ export function registerExportTools(server: McpServer, client: OutlookClient, op
       const since = isoBound('since', args.since);
       const until = isoBound('until', args.until);
       const folder = args.search !== undefined ? 'all' : (args.folder ?? 'inbox');
-      const path = folder === 'all' ? '/me/messages' : `/me/mailfolders/${encodeURIComponent(folder)}/messages`;
+      const path =
+        folder === 'all'
+          ? '/me/messages'
+          : `/me/mailfolders/${encodeURIComponent(await resolveFolder(client, folder))}/messages`;
 
       const perPage = args.attachments === true ? Math.min(pageSize, ATTACHMENT_PAGE_SIZE) : pageSize;
       const stored = resumed?.pos;

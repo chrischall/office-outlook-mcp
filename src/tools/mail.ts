@@ -53,29 +53,17 @@ import {
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { MAILBOX_WRITERS, mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
 import { readBody, readFormatParam, resolveFormat } from './_body.js';
+import { resolveFolder, walkFolders, WELL_KNOWN } from './_folderpath.js';
 import { fetchItemAttachment, itemFileName, ItemTooLargeError } from './_itemattach.js';
 
-/**
- * Well-known folder names the API accepts wherever a folder id is taken.
- * All eight verified present on a live mailbox 2026-09-20.
- */
-export const WELL_KNOWN = [
-  'inbox',
-  'drafts',
-  'sentitems',
-  'deleteditems',
-  'archive',
-  'junkemail',
-  'outbox',
-  'clutter',
-] as const;
+export { WELL_KNOWN };
 
 /** Fields worth listing. Anything not here costs bytes on every row. */
 const LIST_SELECT = 'Id,Subject,From,ToRecipients,ReceivedDateTime,IsRead,HasAttachments,BodyPreview';
 
-/** `inbox` etc. pass through; anything else is treated as an opaque folder id. */
-function folderSegment(folder: string): string {
-  return encodeURIComponent(folder);
+/** A folder id, well-known name or path ("Inbox/Dev/Jira"), as the REST path segment it names. */
+async function folderSegment(client: OutlookClient, folder: string): Promise<string> {
+  return encodeURIComponent(await resolveFolder(client, folder));
 }
 
 /**
@@ -352,7 +340,7 @@ async function listFrom(
 ): Promise<ReturnType<typeof mailboxUntrusted>> {
   const { bound, top } = fromQuery(pos, opts.limit);
   const data = await client.get<{ value?: OutlookMessage[]; '@odata.nextLink'?: string }>(
-    `/me/mailfolders/${folderSegment(opts.folder ?? 'inbox')}/messages`,
+    `/me/mailfolders/${await folderSegment(client, opts.folder ?? 'inbox')}/messages`,
     {
       query: {
         $top: top,
@@ -386,23 +374,46 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
       description:
         'List mail folders with unread and total counts. Use this to discover folder ids before listing messages; the well-known names (' +
         WELL_KNOWN.join(', ') +
-        ') can be used directly without a lookup. Lists ONE level: top-level folders by default, or the child folders of `parent`. A folder with `Children` > 0 has subfolders — list them with `parent` set to its Id.',
+        ') and slash paths such as "Inbox/Dev/Jira" (case-insensitive) can be used directly wherever a folder is taken, without a lookup. Lists ONE level by default: top-level folders, or the child folders of `parent`; a folder with `Children` > 0 has subfolders. Pass `recursive: true` (or view "tree") to get EVERY folder beneath `parent` (the whole mailbox when omitted) in one call, each with its `Path`, Id and Total, sorted so a folder sits above its subfolders.',
       annotations: { readOnlyHint: true, openWorldHint: true },
       _meta: workMeta('lookup'),
       inputSchema: z.object({
-        view: viewParam(VIEWS),
+        view: z
+          .enum(['compact', 'full', 'raw', 'tree'])
+          .optional()
+          .describe('compact (default), full, raw, or "tree" (same as recursive: true: every folder beneath `parent` with its path)'),
         parent: z
           .string()
           .min(1)
           .optional()
-          .describe('List the child folders of this folder (id or well-known name). Omit for the top level.'),
-        limit: z.number().int().min(1).max(200).optional().describe('Max folders (default 50)'),
+          .describe('List the child folders of this folder (id, well-known name or path like "Inbox/Dev"). Omit for the top level.'),
+        recursive: z
+          .boolean()
+          .optional()
+          .describe('Walk the whole tree beneath `parent` (or the mailbox) and return every folder with its path, id and counts'),
+        limit: z.number().int().min(1).max(200).optional().describe('Max folders (default 50); ignored when recursive'),
         nextLink: nextLinkParam,
       }),
     },
-    async ({ view, parent, limit, nextLink }) => {
+    async ({ view, parent, recursive, limit, nextLink }) => {
+      if (recursive === true || view === 'tree') {
+        const root = parent === undefined ? undefined : await resolveFolder(client, parent);
+        let prefix = '';
+        if (parent !== undefined) {
+          prefix = parent.includes('/')
+            ? parent.split('/').map((p) => p.trim()).filter((p) => p !== '').join('/')
+            : ((await client.get<{ DisplayName?: string }>(`/me/mailfolders/${encodeURIComponent(root as string)}`, { query: { $select: 'DisplayName' } }))?.DisplayName ?? parent);
+        }
+        const { folders, truncated } = await walkFolders(client, root, prefix);
+        const items = folders.map((f) => ({ Path: f.Path, ...compactFolder({ ...f, ChildFolderCount: undefined }) }));
+        return minifiedResult({
+          count: items.length,
+          items,
+          ...(truncated ? { truncated: true, note: 'Stopped at the folder cap; pass `parent` to list a narrower subtree.' } : {}),
+        });
+      }
       const base =
-        parent !== undefined ? `/me/mailfolders/${folderSegment(parent)}/childfolders` : '/me/mailfolders';
+        parent !== undefined ? `/me/mailfolders/${await folderSegment(client, parent)}/childfolders` : '/me/mailfolders';
       const data = await fetchPage<{ value?: OutlookFolder[]; '@odata.nextLink'?: string }>(
         client,
         nextLink,
@@ -454,7 +465,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
         });
       }
       // $search always spans the mailbox; scoping it to a folder is not supported.
-      const base = search !== undefined ? '/me/messages' : `/me/mailfolders/${folderSegment(folder ?? 'inbox')}/messages`;
+      const base = search !== undefined ? '/me/messages' : `/me/mailfolders/${await folderSegment(client, folder ?? 'inbox')}/messages`;
       const params: QueryParams = {
         $top: limit ?? 25,
         $skip: skip,
@@ -577,7 +588,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
       const data = await fetchPage<{ value?: UnreadRow[]; '@odata.nextLink'?: string }>(
         client,
         nextLink,
-        `/me/mailfolders/${folderSegment(folder ?? 'inbox')}/messages`,
+        `/me/mailfolders/${await folderSegment(client, folder ?? 'inbox')}/messages`,
         {
           query: {
             $top: keyset?.top ?? max,

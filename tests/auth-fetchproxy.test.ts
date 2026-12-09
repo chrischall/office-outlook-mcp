@@ -120,4 +120,44 @@ describe('captureTokenViaFetchproxy', () => {
       /could not capture an Outlook token.*outlook\.cloud\.microsoft.*OUTLOOK_WEB_HOST/s,
     );
   });
+
+  it('retries once when the first window sees no request, then returns the token', async () => {
+    captureRequestHeader.mockRejectedValueOnce(new Error('timed out')).mockResolvedValueOnce(`Bearer ${FAKE_TOKEN}`);
+    await expect(captureTokenViaFetchproxy({})).resolves.toBe(FAKE_TOKEN);
+    expect(captureRequestHeader).toHaveBeenCalledTimes(2);
+    expect(createFetchproxyTransport).toHaveBeenCalledTimes(2);
+    // The retry waits less than a full window, so both stay inside a client's request timeout.
+    const windows = captureRequestHeader.mock.calls.map((c) => (c[0] as { timeoutMs: number }).timeoutMs);
+    expect(windows[1]).toBeLessThanOrEqual(windows[0]);
+  });
+
+  it('nudges the tab with a harmless fetch on the retry only, when the bridge can fetch', async () => {
+    const fetch = vi.fn(async () => ({ status: 200 }));
+    createFetchproxyTransport.mockImplementation(() => ({ start, close, server: { captureRequestHeader, fetch } }) as never);
+    captureRequestHeader.mockRejectedValueOnce(new Error('timed out')).mockResolvedValueOnce(`Bearer ${FAKE_TOKEN}`);
+    await captureTokenViaFetchproxy({});
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0]).toEqual([expect.stringContaining('https://outlook.cloud.microsoft/'), expect.anything()]);
+    createFetchproxyTransport.mockImplementation(() => ({ start, close, server: { captureRequestHeader } }) as never);
+  });
+
+  it('survives a nudge that throws', async () => {
+    const fetch = vi.fn(async () => {
+      throw new Error('nope');
+    });
+    createFetchproxyTransport.mockImplementation(() => ({ start, close, server: { captureRequestHeader, fetch } }) as never);
+    captureRequestHeader.mockRejectedValueOnce(new Error('timed out')).mockResolvedValueOnce(`Bearer ${FAKE_TOKEN}`);
+    await expect(captureTokenViaFetchproxy({})).resolves.toBe(FAKE_TOKEN);
+    createFetchproxyTransport.mockImplementation(() => ({ start, close, server: { captureRequestHeader } }) as never);
+  });
+
+  it('fails with a stable code naming the tab host, the attempts and the one next step', async () => {
+    captureRequestHeader.mockRejectedValue(new Error('timed out'));
+    const err = await captureTokenViaFetchproxy({ OUTLOOK_WEB_HOST: 'outlook.office.com' }).catch((e) => e);
+    expect(err.code).toBe('token_capture_failed');
+    expect(err.kind).toBe('no_credential');
+    expect(err.message).toMatch(/outlook\.office\.com/);
+    expect(err.message).toMatch(/2 attempts/);
+    expect(err.hint).toMatch(/Open a signed-in Outlook tab on outlook\.office\.com/);
+  });
 });

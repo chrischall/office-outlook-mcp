@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { resolveFolder } from './_folderpath.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
   CONFIRM_FLOW_SENTENCE,
@@ -92,7 +93,7 @@ function outlookConditions(c: ConditionArgs): Record<string, unknown> {
 export async function folderId(client: OutlookClient, folder: string | undefined): Promise<string | undefined> {
   if (folder === undefined) return undefined;
   try {
-    const found = await client.get<{ Id?: string }>(`/me/mailfolders/${encodeURIComponent(folder)}?$select=Id`);
+    const found = await client.get<{ Id?: string }>(`/me/mailfolders/${encodeURIComponent(await resolveFolder(client, folder))}?$select=Id`);
     return found?.Id ?? folder;
   } catch (e) {
     const status = errorStatusOf(e);

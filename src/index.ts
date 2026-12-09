@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { McpServer } from '@modelcontextprotocol/server';
 import { runMcp, loadDotenvSafely } from '@chrischall/mcp-utils';
 import { VERSION } from './version.js';
 import { OutlookClient } from './client.js';
@@ -15,6 +16,7 @@ import { registerDraftTools } from './tools/drafts.js';
 import { registerCopilotTools } from './tools/copilot.js';
 import { registerBatchTools } from './tools/batch.js';
 import { CopilotClient } from './copilot/client.js';
+import { strictArgs } from './tools/_strict.js';
 
 loadDotenvSafely();
 
@@ -47,6 +49,7 @@ await runMcp({
   banner:
     '[office-outlook-mcp] This project was developed and is maintained by AI. Use at your own discretion.',
   deps: client,
+  // Every tool takes only the arguments it declares: an unknown key is named, not dropped.
   tools: [
     registerMailTools,
     registerCalendarTools,
@@ -57,9 +60,9 @@ await runMcp({
     registerRuleTools,
     registerFolderTools,
     registerDraftTools,
-    (server) => registerCopilotTools(server, copilot, client),
+    (server: McpServer) => registerCopilotTools(server, copilot, client),
     registerHealthcheckTool,
     // Last: outlook_batch lists the batchable writes registered before it.
     registerBatchTools,
-  ],
+  ].map((register: (server: McpServer, deps: OutlookClient) => void) => (server: McpServer, deps: OutlookClient) => register(strictArgs(server), deps)),
 });
