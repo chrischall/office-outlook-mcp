@@ -233,7 +233,7 @@ export function registerCalendarTools(server: McpServer, client: OutlookClient):
     'outlook_list_events',
     {
       description:
-        'List calendar events in a date window. This uses the calendar VIEW, which expands recurring series into their individual occurrences — the right tool for "what is on my schedule". Times are returned in `timeZone` when given. Every event carries `Type`, `SeriesMasterId` (on an occurrence: its series\' id) and, on a series master, `Recurrence` in words. To find recurring meetings, filter server-side in ONE call: `subjectContains`, `organizerOnly`, `excludeAllDay` and `type` (SingleInstance, Occurrence, Exception or SeriesMaster). `type: "SeriesMaster"` lists the series themselves (their own ids and recurrence, one row per series) that are still running in the window; the window then only selects which series are active. Paging: pass a previous `nextLink` ALONE (the link carries the window and filters); `limit` may then go up to 1000 (first page: max 200). view:"raw" returns Outlook\'s records as-is and uncapped; the list carries no Attendees in any view — outlook_get_event returns them.' +
+        'List calendar events in a date window. This uses the calendar VIEW, which expands recurring series into their individual occurrences — the right tool for "what is on my schedule". Times are returned in `timeZone` when given. Every event carries `Type`, `SeriesMasterId` (on an occurrence: its series\' id) and, on a series master, `Recurrence` in words. To find recurring meetings, filter server-side in ONE call: `subjectContains`, `organizerOnly`, `excludeAllDay` and `type` (SingleInstance, Occurrence, Exception or SeriesMaster). `type: "SeriesMaster"` lists the series themselves (their own ids and recurrence, one row per series) that are still running in the window; the window then only selects which series are active. Paging: pass a previous `nextLink` ALONE (the link carries the window and filters; a `type: "SeriesMaster"` page also needs the same `start` and `end`); `limit` may then go up to 1000 (first page: max 200). view:"raw" returns Outlook\'s records as-is and uncapped; the list carries no Attendees in any view — outlook_get_event returns them.' +
         ' ' + UNTRUSTED_DESCRIPTION_SUFFIX,
       annotations: { readOnlyHint: true, openWorldHint: true },
       _meta: workMeta('whats-on', { canonical: true, when: { start: 'start', end: 'end' }, aliases: ['calendar', 'meetings', 'schedule', 'agenda', 'appointments', 'work calendar'] }),
@@ -281,8 +281,16 @@ export function registerCalendarTools(server: McpServer, client: OutlookClient):
           });
         }
       }
+      // A series list pages /me/events, which has no window of its own: the
+      // window only filters rows here, so a page of one needs it again.
+      const pagingMasters = nextLink !== undefined && /\/events(?:[?/]|$)/i.test(nextLink.split('#')[0]);
+      if (pagingMasters && (!start || !end)) {
+        throw new McpToolError('A page of a series list needs its window.', {
+          hint: 'Pass the same `start` and `end` with the `nextLink`.',
+        });
+      }
       const zone = timeZone ?? (await mailboxTimeZone(client));
-      const masters = type === 'SeriesMaster';
+      const masters = type === 'SeriesMaster' || pagingMasters;
       const filter = [
         subjectContains !== undefined ? `contains(Subject,${odataString(subjectContains)})` : '',
         organizerOnly ? 'IsOrganizer eq true' : '',
