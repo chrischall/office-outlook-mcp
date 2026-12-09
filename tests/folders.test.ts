@@ -383,6 +383,17 @@ describe('outlook_delete_folder', () => {
     await h.close();
   });
 
+  it.each(['Inbox/', '/'])('refuses a path that resolves to a well-known folder (%s)', async (ref) => {
+    const { client, write } = stub();
+    const h = await harness(client);
+    const del = await h.callTool('outlook_delete_folder', { id: ref });
+    const upd = await h.callTool('outlook_update_folder', { id: ref, name: 'x' });
+    expect(del.isError).toBe(true);
+    expect(upd.isError).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    await h.close();
+  });
+
   it('does not claim success when the folder is still where it was', async () => {
     const { client } = stub({ persist: false });
     const h = await harness(client);

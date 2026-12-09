@@ -224,6 +224,7 @@ export function registerFolderTools(server: McpServer, client: OutlookClient): v
       }
       refuseWellKnown(ref, 'renamed or moved');
       const id = await resolveFolder(client, ref);
+      refuseWellKnown(id, 'renamed or moved');
       if (parent !== undefined && parent === id) {
         throw new McpToolError('A folder cannot be moved into itself.', { hint: 'Pick a different `parent`.' });
       }
@@ -300,6 +301,7 @@ export function registerFolderTools(server: McpServer, client: OutlookClient): v
     async ({ id: ref, confirmToken }, ctx) => {
       refuseWellKnown(ref, 'deleted');
       const id = await resolveFolder(client, ref);
+      refuseWellKnown(id, 'deleted');
       const current = await readFolder(client, id);
       const label = current.DisplayName ?? id;
       const tree = await subtree(client, { ...current, Id: current.Id ?? id });

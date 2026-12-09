@@ -95,6 +95,23 @@ describe('list_events: series ids and filters (item 1)', () => {
 });
 
 describe('list_events: self-contained paging (item 2)', () => {
+  it('a series-list page keeps its window: needs start/end with a /me/events nextLink, and filters by it', async () => {
+    const link = 'https://outlook.office.com/api/v2.0/me/events?$skip=50';
+    const old = {
+      Id: 'm2', Type: 'SeriesMaster', Start: { DateTime: '2025-01-06T10:00:00' },
+      Recurrence: { ...weekly, Range: { Type: 'EndDate', StartDate: '2025-01-06', EndDate: '2025-06-01' } },
+    };
+    const live = { Id: 'm1', Type: 'SeriesMaster', Recurrence: weekly, Start: { DateTime: '2026-01-06T10:00:00' } };
+    const c = calClient({ getAbsolute: vi.fn(async () => ({ value: [live, old] })) });
+    const h = await cal(c);
+    const bare = await h.callTool('outlook_list_events', { nextLink: link });
+    expect(bare.isError).toBe(true);
+    const r = parseToolResult<{ items: Ev[] }>(
+      await h.callTool('outlook_list_events', { nextLink: link, start: '2026-12-01T00:00:00Z', end: '2027-03-01T00:00:00Z' }),
+    );
+    expect(r.items.map((i) => i.Id)).toEqual(['m1']);
+    await h.close();
+  });
   it('accepts nextLink alone', async () => {
     const c = calClient({ getAbsolute: vi.fn(async () => ({ value: [{ Id: 'e9' }] })) });
     const h = await cal(c);
