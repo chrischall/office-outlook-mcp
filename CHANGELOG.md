@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.16.0...v0.17.0) (2026-12-09)
+
+
+### Features
+
+* **calendar:** find recurring series in one call, check exact slots, and say what a series update changes ([#160](https://github.com/chrischall/office-outlook-mcp/issues/160)) ([894ddec](https://github.com/chrischall/office-outlook-mcp/commit/894ddec22d9ae429da7f939e4ae906ebb4978d4c))
+* **folders:** accept Inbox/Dev/Jira paths, list the whole tree, send tables, reject unknown arguments ([#161](https://github.com/chrischall/office-outlook-mcp/issues/161)) ([ab35238](https://github.com/chrischall/office-outlook-mcp/commit/ab352382454104275b8d2aa0d430b900b7eb6882))
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#155](https://github.com/chrischall/office-outlook-mcp/issues/155)) ([2e0b2ce](https://github.com/chrischall/office-outlook-mcp/commit/2e0b2ce4e4177ec4e35a9c0bcb51b331c8866af0))
+* **calendar:** keep a series list's window on later pages, and refuse paths to Outlook's own folders ([#164](https://github.com/chrischall/office-outlook-mcp/issues/164)) ([b4e344b](https://github.com/chrischall/office-outlook-mcp/commit/b4e344b4adab574148fb63af2ff0e67ffbe0feb0))
+* **deps:** bump @azure/msal-node from 7.2.3 to 7.2.4 in the production-dependencies group ([#159](https://github.com/chrischall/office-outlook-mcp/issues/159)) ([d18dba5](https://github.com/chrischall/office-outlook-mcp/commit/d18dba5974f9c1b03cd185695141babbf877d924))
+* **deps:** bump mcp-utils to 3.13.1 and address 3.13 kit review follow-ups ([#158](https://github.com/chrischall/office-outlook-mcp/issues/158)) ([c45b724](https://github.com/chrischall/office-outlook-mcp/commit/c45b7244cd62a16cabbe9f351043ddf9781abdcb))
+
 ## [0.16.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.15.0...v0.16.0) (2026-12-04)
 
 
