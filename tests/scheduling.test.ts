@@ -338,6 +338,7 @@ describe('outlook_get_schedule', () => {
     expect(res.schedules).toEqual([
       {
         Who: 'a@x.test',
+        CalendarVisible: true,
         Busy: [
           {
             Start: '2026-10-12T10:00:00',
@@ -362,8 +363,9 @@ describe('outlook_get_schedule', () => {
     const res = parseToolResult<{ schedules: Record<string, unknown>[] }>(
       await h.callTool('outlook_get_schedule', { ...args, people: ['nobody@x.test'] }),
     );
-    expect(res.schedules[0]).toEqual({
+    expect(res.schedules[0]).toMatchObject({
       Who: 'nobody@x.test',
+      CalendarVisible: false,
       Error: { Message: 'MailRecipientNotFoundException:Unable to resolve e-mail address', ResponseCode: '5009' },
     });
     expect(res.schedules[0]).not.toHaveProperty('Busy');

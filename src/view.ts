@@ -172,6 +172,9 @@ export function compactEvent(e: OutlookEvent): Record<string, unknown> {
     MyResponse: e.ResponseStatus?.Response,
     ResponseRequested: e.ResponseRequested,
     Type: e.Type,
+    // On an occurrence or exception: the series master's id, so a recurring meeting can be changed
+    // without a second lookup (outlook_update_event scope "series" takes it too).
+    SeriesMasterId: e.SeriesMasterId,
     // A series master's pattern in plain words ("Every 2 weeks on Thursday, …").
     Recurrence: describeRecurrence(e.Recurrence),
     ShowAs: e.ShowAs,
@@ -217,7 +220,6 @@ export function joinUrlOf(e: OutlookEvent): string | undefined {
 export function fullEvent(e: OutlookEvent): Record<string, unknown> {
   return pruned({
     ...compactEvent(e),
-    SeriesMasterId: e.SeriesMasterId,
     Attendees: eventAttendees(e),
     JoinUrl: joinUrlOf(e),
     // Kept beside JoinUrl so a consumer of the old field still finds it.
