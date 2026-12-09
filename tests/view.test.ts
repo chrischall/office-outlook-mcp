@@ -157,8 +157,8 @@ describe('event projection', () => {
       Type: 'Occurrence',
       ShowAs: 'Tentative',
     });
-    // The series link is for the full view; compact stays compact.
-    expect(compactEvent(occurrence)).not.toHaveProperty('SeriesMasterId');
+    // The series link rides in the compact view too: one call finds the master id.
+    expect(compactEvent(occurrence)).toHaveProperty('SeriesMasterId', 'master-1');
   });
 
   it('carries the decision fields and the series link in the full view', () => {

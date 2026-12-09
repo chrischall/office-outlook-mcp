@@ -355,7 +355,9 @@ export const createEventInput = z.object({
     .optional()
     .describe('Windows time-zone name. Defaults to the MAILBOX time zone.'),
   location: z.string().optional().describe('Location display name'),
-  body: z.string().optional().describe('Event description'),
+  body: z.string().optional().describe('Event description. Plain text by default; with format "html" (or html: true) it is sent as HTML, so <table>/<th>/<td colspan>, <a>, <strong>, <em>, <ul>/<ol>/<li>, <p>/<br> and inline style="color:…;background-color:…" are kept as written. "markdown" is rendered to HTML.'),
+  format: writeFormatParam.describe('How `body` is written: "text" (default), "markdown" (rendered as formatted HTML) or "html" (sent as written; tables and inline colour survive). Only with `body`.'),
+  html: htmlAliasParam,
   attendees: recipientList.describe('Required attendees\' email addresses'),
   optionalAttendees: recipientList.describe('Optional attendees\' email addresses'),
   teamsMeeting: teamsMeetingParam,
@@ -395,6 +397,37 @@ function keptDraft(base: Record<string, unknown>, draftId: string, webLink: stri
     attached,
     warning: `${sending ? 'Not sent. ' : ''}${warning} The draft is kept in Drafts (${draftId}): fix it with outlook_update_draft and send it with outlook_send_draft, or delete it.`,
   });
+}
+
+/**
+ * How many meetings a series change touches, in words, when that is knowable:
+ * a counted series says so, one with an end date is counted from its
+ * instances, an open-ended one says it has no end.
+ */
+async function occurrencesAffected(
+  client: OutlookClient,
+  id: string,
+  rec: { Range?: Partial<Record<string, unknown>> } | null | undefined,
+  firstStart: string | undefined,
+  zone: string,
+): Promise<string | undefined> {
+  const range = rec?.Range as { Type?: string; NumberOfOccurrences?: number; EndDate?: string } | undefined;
+  if (!range) return undefined;
+  if (range.Type === 'Numbered' && range.NumberOfOccurrences) return `${range.NumberOfOccurrences} occurrences`;
+  if (range.Type === 'NoEnd') return 'every occurrence, with no end date (open-ended)';
+  if (range.Type === 'EndDate' && range.EndDate && firstStart) {
+    try {
+      const found = await client.get<{ value?: unknown[]; '@odata.nextLink'?: string }>(
+        `/me/events/${encodeURIComponent(id)}/instances?startDateTime=${firstStart.slice(0, 10)}T00:00:00&endDateTime=${range.EndDate}T23:59:59&$select=Id&$top=1000`,
+        { prefer: `outlook.timezone="${zone}"` },
+      );
+      if (Array.isArray(found?.value) && !found['@odata.nextLink']) return `${found.value.length} occurrences (through ${range.EndDate})`;
+    } catch {
+      // The count is a courtesy; the change does not depend on it.
+    }
+    return `every occurrence through ${range.EndDate}`;
+  }
+  return undefined;
 }
 
 export function registerWriteTools(server: McpServer, client: OutlookClient, attachOpts: AttachmentOptions = {}): void {
@@ -803,6 +836,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
     },
     async (args, ctx) => {
       const { subject, timeZone, location, body, attendees, optionalAttendees, teamsMeeting, recurrence, confirmToken } = args;
+      const bodyFormat = resolveFormat(args.format, args.html);
       // An all-day event runs midnight to midnight; a date alone is accepted
       // and its end defaults to the next day.
       let start = args.start;
@@ -833,7 +867,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         Start: { DateTime: start, TimeZone: tz },
         End: { DateTime: end, TimeZone: tz },
         ...(location ? { Location: { DisplayName: location } } : {}),
-        ...(body ? { Body: { ContentType: 'Text', Content: body } } : {}),
+        ...(body ? { Body: composeBody(body, bodyFormat) } : {}),
         ...(allAttendees.length ? { Attendees: allAttendees } : {}),
         ...(wantTeams ? TEAMS : {}),
         ...(Recurrence ? { Recurrence } : {}),
@@ -912,7 +946,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
     'outlook_update_event',
     {
       description:
-        'Update a meeting you organize: retitle, move, relocate, edit the description, or add/remove attendees. Moving only `start` keeps the meeting\'s length. It does not add a Microsoft Teams meeting unless you pass `teamsMeeting: true` (on an event that lacks one). Attendees are sent an updated invitation. Only the organizer can update a meeting — an attendee\'s edit would change their own copy alone, so it is refused. Pass `recurrence` (same shape as outlook_create_event\'s) with a SERIES MASTER\'s id to change the whole series\' pattern or end, or with a one-off event\'s id to make it recurring; an occurrence\'s id is refused (use its series master, `SeriesMasterId` in outlook_get_event view:"full"). The new recurrence replaces the old one and starts on the event\'s (new) start date. ' +
+        'Update a meeting you organize: retitle, move, relocate, edit the description, or add/remove attendees. Moving only `start` keeps the meeting\'s length. It does not add a Microsoft Teams meeting unless you pass `teamsMeeting: true` (on an event that lacks one). Attendees are sent an updated invitation (and when the time changes their responses reset to Not responded). On recurring meetings pass `scope`: "series" (whole series, from a master or occurrence id) or "occurrence" (one meeting); the confirmation shows the scope, the recurrence in words, how many occurrences are affected when known, and the re-notification. Only the organizer can update a meeting — an attendee\'s edit would change their own copy alone, so it is refused. Pass `recurrence` (same shape as outlook_create_event\'s) with a SERIES MASTER\'s id to change the whole series\' pattern or end, or with a one-off event\'s id to make it recurring; an occurrence\'s id is refused (use its series master, `SeriesMasterId` in outlook_get_event view:"full"). The new recurrence replaces the old one and starts on the event\'s (new) start date. ' +
         SETTINGS_SENTENCE +
         ' `addCategories`/`removeCategories` edit the current categories instead of replacing them. On a series master\'s id the settings apply to the whole series; on an occurrence\'s id, to that occurrence only (Outlook keeps it as an exception). Moving an all-day event keeps it all day; `isAllDay: false` on one needs new `start` and `end` times. The result is verified by re-reading the event.' +
         ' ' +
@@ -934,7 +968,13 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
           .optional()
           .describe('Windows time-zone name for start/end. Defaults to the MAILBOX time zone.'),
         location: z.string().optional().describe('New location display name'),
-        body: z.string().optional().describe('New description (replaces the existing one)'),
+        body: z.string().optional().describe('New description (replaces the existing one). Plain text by default; with format "html" (or html: true) it is sent as HTML, so <table>/<th>/<td colspan>, <a>, <strong>, <em>, lists and inline style="color:…;background-color:…" are kept as written.'),
+        format: writeFormatParam.describe('How `body` is written: "text" (default), "markdown" or "html". Only with `body`.'),
+        html: htmlAliasParam,
+        scope: z
+          .enum(['occurrence', 'series'])
+          .optional()
+          .describe('What to change on a recurring meeting. "series" changes the whole series (an occurrence id is resolved to its series master); "occurrence" changes only the one meeting the id names (an occurrence id, not a master id). Omit it and the id decides: a master id is the series, an occurrence id is that occurrence; the confirmation says which.'),
         addAttendees: recipientList.describe('Required attendees to add'),
         addOptionalAttendees: recipientList.describe('Optional attendees to add'),
         removeAttendees: recipientList.describe('Attendees to remove'),
@@ -956,12 +996,43 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         });
       }
       const tz = args.timeZone ?? (await mailboxTimeZone(client, { required: true })) ?? 'UTC';
-      const path = `/me/events/${encodeURIComponent(args.id)}`;
+      let eventId = args.id;
+      let path = `/me/events/${encodeURIComponent(eventId)}`;
       const readEvent = (zone: string) =>
         client.get<StoredEvent>(`${path}?$select=${EVENT_STATE_SELECT}`, {
           prefer: `outlook.timezone="${zone}"`,
         });
-      const current = await readEvent(tz);
+      let current = await readEvent(tz);
+      // scope: check it against what the id really is, and resolve a series change to its master.
+      const kind = current?.Type;
+      const inSeries = kind === 'Occurrence' || kind === 'Exception';
+      if (args.scope === 'series') {
+        if (inSeries) {
+          if (!current?.SeriesMasterId) {
+            throw new McpToolError('Cannot find the series master for this occurrence.', {
+              hint: 'Read it with outlook_get_event view:"full" and pass its SeriesMasterId as `id`.',
+            });
+          }
+          eventId = current.SeriesMasterId;
+          path = `/me/events/${encodeURIComponent(eventId)}`;
+          current = await readEvent(tz);
+        } else if (kind !== 'SeriesMaster') {
+          throw new McpToolError('This event is not part of a recurring series.', {
+            hint: 'Omit `scope` to change this one event, or pass a recurring meeting\'s id.',
+          });
+        }
+      } else if (args.scope === 'occurrence') {
+        if (kind === 'SeriesMaster') {
+          throw new McpToolError('This id is the series master, so it would change the whole series, not one occurrence.', {
+            hint: 'Pass an occurrence\'s id (outlook_list_events with type "Occurrence"; its SeriesMasterId is this one), or scope: "series" to change them all.',
+          });
+        }
+        if (!inSeries) {
+          throw new McpToolError('This event is not part of a recurring series.', {
+            hint: 'Omit `scope` to change this one event.',
+          });
+        }
+      }
       if (current?.IsOrganizer === false) {
         throw new McpToolError('Only the organizer can update this meeting.', {
           hint:
@@ -972,7 +1043,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       const payload: Record<string, unknown> = {};
       if (args.subject !== undefined) payload.Subject = args.subject;
       if (args.location !== undefined) payload.Location = { DisplayName: args.location };
-      if (args.body !== undefined) payload.Body = { ContentType: 'Text', Content: args.body };
+      if (args.body !== undefined) payload.Body = composeBody(args.body, resolveFormat(args.format, args.html));
 
       // All-day: Outlook needs midnight-to-midnight. Making an event all day
       // (or moving one that already is) works in dates; a timed event made all
@@ -1091,6 +1162,17 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       });
       Object.assign(payload, settings);
       const settingLines = describeEventSettings(settings);
+      const seriesText = describeRecurrence(current?.Recurrence);
+      const effectiveScope =
+        current?.Type === 'SeriesMaster' ? 'series' : current?.Type === 'Occurrence' || current?.Type === 'Exception' ? 'occurrence' : undefined;
+      const affected =
+        effectiveScope === 'series'
+          ? await occurrencesAffected(client, eventId, current?.Recurrence, current?.Start?.DateTime, tz)
+          : effectiveScope === 'occurrence'
+            ? '1 occurrence'
+            : undefined;
+      const hasAttendees = (current?.Attendees?.length ?? 0) > 0 || adding.length > 0;
+      const timeMoves = payload.Start !== undefined || payload.End !== undefined;
       const appliesTo =
         current?.Type === 'SeriesMaster'
           ? 'the whole series (every occurrence)'
@@ -1104,8 +1186,18 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         });
       }
       const preview: Record<string, unknown> = {
-        ...(repeats ? { recurrence: repeats } : {}),
-        ...(settingLines.length ? { settings: settingLines, ...(appliesTo ? { appliesTo } : {}) } : {}),
+        ...(effectiveScope
+          ? { scope: `${effectiveScope}${args.scope === undefined ? ' (from the id; pass scope to be explicit)' : ''}` }
+          : {}),
+        ...(repeats ? { recurrence: repeats } : seriesText ? { recurrence: seriesText } : {}),
+        ...(appliesTo ? { appliesTo } : {}),
+        ...(affected ? { occurrencesAffected: affected } : {}),
+        ...(hasAttendees
+          ? {
+              notifications: `Attendees are re-notified with an updated invitation${timeMoves ? ' and their responses reset to Not responded' : ''}.`,
+            }
+          : {}),
+        ...(settingLines.length ? { settings: settingLines } : {}),
       };
 
       const gate = await confirmWrite(ctx, {
@@ -1114,7 +1206,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         message: addTeams
           ? 'Review and confirm this change (attendees are sent an updated invitation). This will also make it a Microsoft Teams meeting: attendees get a Teams join link.'
           : 'Review and confirm this change (attendees are sent an updated invitation):',
-        summary: `Update "${current?.Subject ?? args.id}": ${[
+        summary: `Update "${current?.Subject ?? eventId}"${effectiveScope ? ` (${effectiveScope === 'series' ? 'whole series' : 'this occurrence only'})` : ''}: ${[
           Object.keys(payload).filter((k) => !(k in TEAMS)).join(', '),
           addTeams ? 'this will also make it a Microsoft Teams meeting' : '',
           repeats ? `repeating: ${repeats}` : '',
@@ -1125,7 +1217,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
           .join('; ')}`,
         // One signed-in mailbox per server process.
         account: undefined,
-        target: args.id,
+        target: eventId,
         request: { method: 'PATCH', path, body: payload },
         ...(Object.keys(preview).length ? { preview } : {}),
         confirmToken: args.confirmToken,
@@ -1163,7 +1255,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
 
       return minifiedResult({
         updated: unchanged.length === 0,
-        Id: after?.Id ?? args.id,
+        Id: after?.Id ?? eventId,
         changed: Object.keys(payload),
         ...(repeats ? { Recurrence: describeRecurrence(after?.Recurrence) ?? repeats } : {}),
         ...(joinUrl ? { JoinUrl: joinUrl } : {}),

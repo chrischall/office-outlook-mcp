@@ -153,6 +153,31 @@ changes).
 `removeAttachments`, and `outlook_send_draft`'s confirmation lists the files
 already on the draft.
 
+**Calendar lookups** — `outlook_list_events` and `outlook_get_event` carry
+`SeriesMasterId` and, on a series master, `Recurrence` in words. Filter in one
+call with `subjectContains`, `organizerOnly`, `excludeAllDay` and `type`
+(`SingleInstance`, `Occurrence`, `Exception`, `SeriesMaster`; the last lists the
+series themselves, with their master ids, that are still running in the
+window). A `nextLink` alone continues a listing (it carries the window and
+filters) and then allows `limit` up to 1000. `outlook_find_meeting_times`
+refuses a window shorter than the meeting, takes `people` as an alias of
+`attendees` (and `outlook_get_schedule` takes `attendees` as an alias of
+`people`), and has `checkSlot` (is exactly 14:35-14:55 free?) and
+`granularityMinutes` (5, 10 or 15) modes, computed from free/busy so working
+hours are not considered. `outlook_get_schedule` lists only busy, tentative and
+out-of-office blocks under `Busy` (free and working-elsewhere items go under
+`NotBusy`) and marks a calendar you cannot read `CalendarVisible: false`,
+which is not the same as an empty `Busy: []`.
+
+**Recurring meetings** — `outlook_update_event` takes `scope: "occurrence"` or
+`"series"`, checked against the id (a series change given an occurrence id is
+resolved to its master). The confirmation shows the scope, the recurrence in
+words, how many occurrences are affected when known, and that attendees are
+re-notified (their responses reset when the time moves). The event `body` of
+`outlook_create_event` / `outlook_update_event` takes `format: "html"` (or
+`html: true`), sent as written, so tables (`<th>`, `colspan`), links and inline
+`color` / `background-color` survive; `"markdown"` is rendered to HTML.
+
 **Meetings** — `outlook_find_meeting_times` asks Outlook's Scheduling
 Assistant for slots when everyone is free, and `outlook_get_schedule` shows
 each person's busy blocks. Each suggested slot carries `createEventArgs`,
