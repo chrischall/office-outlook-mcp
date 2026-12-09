@@ -535,8 +535,8 @@ describe('outlook_move_messages', () => {
   it('defaults the source folder to inbox and takes another by id or name', async () => {
     const s = stub([msg(1)]);
     const h = await harness(s.client);
-    await h.callTool('outlook_move_messages', { folder: 'Folder/1=', isRead: true, destination: 'archive' });
-    expect(s.calls[0]?.path).toBe('/me/mailfolders/Folder%2F1%3D/messages');
+    await h.callTool('outlook_move_messages', { folder: 'AAMkFolder/1=', isRead: true, destination: 'archive' });
+    expect(s.calls[0]?.path).toBe('/me/mailfolders/AAMkFolder%2F1%3D/messages');
     expect(s.firstQuery().$filter).toBe('ReceivedDateTime ge 1970-01-01T00:00:00Z and IsRead eq true');
     await h.close();
   });

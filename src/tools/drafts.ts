@@ -15,6 +15,7 @@ import { isCredentialFailure, type OutlookClient } from '../client.js';
 import { workMeta } from './_hints.js';
 import { readBack, unverified } from './rules.js';
 import { messagePath, recipientList, TIMEOUT_SENTENCE, toRecipients, writeOrUnknown } from './writes.js';
+import { tableParam } from './_table.js';
 import { composeBody, htmlAliasParam, resolveFormat, writeFormatParam } from './_body.js';
 import {
   attachAndVerify,
@@ -168,6 +169,7 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         body: z.string().optional().describe('New body; replaces the whole current body'),
         format: writeFormatParam.describe('How `body` is written: "text" (default), "markdown" (sent as formatted HTML) or "html". Only with `body`.'),
         html: htmlAliasParam.describe('Same as format "html" (older spelling). Only with `body`.'),
+        table: tableParam.describe('A table rendered as a real HTML <table> with a <th> header row: {headers, rows, colspanRows?}. Goes after `body` (or alone), which makes the body HTML.'),
         to: recipientList.describe('New To recipients; replaces the list ([] clears it)'),
         cc: recipientList.describe('New Cc recipients; replaces the list ([] clears it)'),
         bcc: recipientList.describe('New Bcc recipients; replaces the list ([] clears it)'),
@@ -182,7 +184,7 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         confirmToken: confirmTokenParam,
       }),
     },
-    async ({ id, subject, body, format, html, to, cc, bcc, addCc, removeCc, attachments, removeAttachments, confirmToken }, ctx) => {
+    async ({ id, subject, body, format, html, table, to, cc, bcc, addCc, removeCc, attachments, removeAttachments, confirmToken }, ctx) => {
       if ((html !== undefined || format !== undefined) && body === undefined) {
         throw new McpToolError(`\`${format !== undefined ? 'format' : 'html'}\` only applies together with \`body\`.`, {
           hint: 'Pass the new `body` as well.',
@@ -197,7 +199,7 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
       }
       const payload: Draft = {
         ...(subject !== undefined ? { Subject: subject } : {}),
-        ...(body !== undefined ? { Body: composeBody(body, bodyFormat) } : {}),
+        ...(body !== undefined || table !== undefined ? { Body: composeBody(body ?? '', bodyFormat, table) } : {}),
         ...(to !== undefined ? { ToRecipients: toRecipients(to) } : {}),
         ...(cc !== undefined ? { CcRecipients: toRecipients(cc) } : {}),
         ...(bcc !== undefined ? { BccRecipients: toRecipients(bcc) } : {}),

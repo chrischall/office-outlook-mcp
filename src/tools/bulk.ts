@@ -13,6 +13,7 @@
  * changed between the preview and the approval gets a fresh preview
  * (`DRAFT_CHANGED`) instead of moving a set the user never saw.
  */
+import { resolveFolder } from './_folderpath.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
@@ -229,8 +230,8 @@ export function registerBulkTools(server: McpServer, client: OutlookClient): voi
           .string()
           .min(1)
           .optional()
-          .describe('Source folder id or well-known name (default "inbox")'),
-        destination: z.string().min(1).describe('Destination folder id or well-known name (e.g. "archive")'),
+          .describe('Source folder id, well-known name or slash path like "Inbox/Dev" (default "inbox")'),
+        destination: z.string().min(1).describe('Destination folder id, well-known name or slash path (e.g. "archive", "Inbox/Dev/Jira")'),
         from: z
           .array(z.string().min(3))
           .min(1)
@@ -269,8 +270,10 @@ export function registerBulkTools(server: McpServer, client: OutlookClient): voi
       }),
     },
     async (args, ctx) => {
-      const { destination, markRead, confirmToken } = args;
-      const folder = args.folder ?? 'inbox';
+      const { markRead, confirmToken } = args;
+      // Ids or well-known names from here on: a path ("Inbox/Dev") is resolved once, before anything is read.
+      const folder = await resolveFolder(client, args.folder ?? 'inbox');
+      const destination = await resolveFolder(client, args.destination);
       const max = args.max ?? BULK_MOVE_DEFAULT_MAX;
       const filter: MoveFilter = {
         from: args.from,
