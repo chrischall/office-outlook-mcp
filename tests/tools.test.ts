@@ -79,6 +79,24 @@ describe('read tools', () => {
     await h.close();
   });
 
+  it.each([
+    ['Inbox', 'inbox'],
+    ['folder+id=', 'folder%2Bid%3D'],
+  ])('searches the explicitly selected folder %s', async (folder, segment) => {
+    const { client, calls } = stubClient();
+    const h = await harnessFor(registerMailTools, client);
+    const result = await h.callTool('outlook_list_messages', { folder, search: 'quarterly report' });
+    expect(result.isError).not.toBe(true);
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0].path, 'https://outlook.office.com');
+    expect(url.pathname).toBe(`/me/mailfolders/${segment}/messages`);
+    const query = url.searchParams;
+    expect(query.get('$search')).toBe('"quarterly report"');
+    expect(query.has('$orderby')).toBe(false);
+    expect(query.has('$filter')).toBe(false);
+    await h.close();
+  });
+
   it('asks for a text body when reading one message, and HTML only on request', async () => {
     const { client } = stubClient();
     const h = await harnessFor(registerMailTools, client);
@@ -555,20 +573,23 @@ describe('list tools never truncate silently', () => {
     await h.close();
   });
 
-  it('ignores search+unreadOnly when following a messages nextLink, as documented', async () => {
+  it('uses the folder and filters already in a messages nextLink', async () => {
     // Once nextLink is set the filter arguments are taken from the link, so a
     // model that echoes its original arguments back must not be rejected.
     const getAbsolute = vi.fn(async (_url: string, _opts?: unknown) => ({ value: [{ Id: 'p2' }] }));
-    const { client } = stubClient({ getAbsolute });
+    const { client, calls } = stubClient({ getAbsolute });
     const h = await harnessFor(registerMailTools, client);
+    const scopedLink = 'https://outlook.office.com/api/v2.0/me/mailfolders/inbox/messages?$search=%22x%22&$skip=25';
     const res = await h.callTool('outlook_list_messages', {
+      folder: 'Inbox/Folder that would require a lookup',
       search: 'x',
       unreadOnly: true,
-      nextLink: NEXT,
+      nextLink: scopedLink,
     });
     expect(res.isError).not.toBe(true);
+    expect(calls).toHaveLength(0);
     expect(getAbsolute).toHaveBeenCalledTimes(1);
-    expect(getAbsolute.mock.calls[0][0]).toBe(NEXT);
+    expect(getAbsolute.mock.calls[0][0]).toBe(scopedLink);
     expect(parseToolResult<{ count: number }>(res).count).toBe(1);
     await h.close();
   });
