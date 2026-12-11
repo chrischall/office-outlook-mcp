@@ -97,6 +97,18 @@ describe('read tools', () => {
     await h.close();
   });
 
+  it('describes folder as optional scope for search, not always the inbox', async () => {
+    // Omitting folder lists the inbox but searches the whole mailbox; a model
+    // that passes folder:"inbox" by habit narrows a search without knowing it.
+    const { client } = stubClient();
+    const h = await harnessFor(registerMailTools, client);
+    const tool = (await h.client.listTools()).tools.find((t) => t.name === 'outlook_list_messages');
+    const folder = (tool?.inputSchema.properties as Record<string, { description?: string }>).folder;
+    expect(folder.description).toMatch(/whole mailbox/);
+    expect(folder.description).toMatch(/search/);
+    await h.close();
+  });
+
   it('asks for a text body when reading one message, and HTML only on request', async () => {
     const { client } = stubClient();
     const h = await harnessFor(registerMailTools, client);
