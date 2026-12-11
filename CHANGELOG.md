@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.17.1](https://github.com/chrischall/office-outlook-mcp/compare/v0.17.0...v0.17.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **mail:** honor explicit folder in full-text message search ([#165](https://github.com/chrischall/office-outlook-mcp/issues/165)) ([5f47cc1](https://github.com/chrischall/office-outlook-mcp/commit/5f47cc1a36c3e31909d5bc5363886f6ef58d75ad))
+* **mail:** say how folder scopes a message search ([#167](https://github.com/chrischall/office-outlook-mcp/issues/167)) ([e8dd018](https://github.com/chrischall/office-outlook-mcp/commit/e8dd018a6a8b886dcefea6907b669dd572cdc16d))
+
 ## [0.17.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.16.0...v0.17.0) (2026-12-09)
 
 
