@@ -429,7 +429,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
     'outlook_list_messages',
     {
       description:
-        "List messages in a folder, newest first. Defaults to the inbox. Use `unreadOnly` for a triage view. Bodies are NOT included — call outlook_get_message for one. Note `search` and `unreadOnly` cannot be combined on a first-page request (the API rejects $search with $filter). Pass `search` without a `folder` to search the whole mailbox, or provide a folder to scope the search. When following a `nextLink`, the link supplies the folder and filters. Each message's To list (and Cc, in the full view) holds at most 20 addresses; a longer list adds ToCount/ToTruncated (CcCount/CcTruncated) with the full count — pass view:\"raw\" for every address. " +
+        "List messages in a folder, newest first. Defaults to the inbox. Use `unreadOnly` for a triage view. Bodies are NOT included — call outlook_get_message for one. Note `search` and `unreadOnly` cannot be combined on a first-page request (the API rejects $search with $filter). With `search`, omit `folder` to search the whole mailbox; a `folder` (inbox included) limits the search to that folder. When following a `nextLink`, the link supplies the folder and filters. Each message's To list (and Cc, in the full view) holds at most 20 addresses; a longer list adds ToCount/ToTruncated (CcCount/CcTruncated) with the full count — pass view:\"raw\" for every address. " +
         FROM_DESCRIPTION +
         ' Cannot combine with `search`, `skip` or `nextLink`.' +
         ' ' + UNTRUSTED_DESCRIPTION_SUFFIX,
@@ -440,7 +440,7 @@ export function registerMailTools(server: McpServer, client: OutlookClient, opts
         folder: z
           .string()
           .optional()
-          .describe('Folder id or well-known name (default "inbox")'),
+          .describe('Folder id, well-known name or path like "Inbox/Dev". Without `search` it defaults to "inbox"; with `search`, omit it to search the whole mailbox (giving "inbox" searches the inbox only)'),
         limit: z.number().int().min(1).max(100).optional().describe('Max messages (default 25)'),
         skip: z.number().int().min(0).optional().describe('Offset for paging'),
         unreadOnly: z.boolean().optional().describe('Only unread messages'),
