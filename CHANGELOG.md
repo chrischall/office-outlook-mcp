@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.18.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.17.1...v0.18.0) (2026-12-18)
+
+
+### Features
+
+* **tasks:** list only the tasks due in a date range ([#173](https://github.com/chrischall/office-outlook-mcp/issues/173)) ([53b0500](https://github.com/chrischall/office-outlook-mcp/commit/53b0500b409ac256facd6e40aa96490b04446588))
+
+
+### Bug Fixes
+
+* **calendar:** include the whole last day when a range is given as dates ([#172](https://github.com/chrischall/office-outlook-mcp/issues/172)) ([3db4c38](https://github.com/chrischall/office-outlook-mcp/commit/3db4c386f0d679c23a25dc1cc40bb243ad957d34))
+* **deps:** bump unpdf from 2.2.3 to 3.0.0 in the production-majors group ([#170](https://github.com/chrischall/office-outlook-mcp/issues/170)) ([5c4bc4e](https://github.com/chrischall/office-outlook-mcp/commit/5c4bc4e331a29f0b2931f0b8d227a09e9d52bc8c))
+
 ## [0.17.1](https://github.com/chrischall/office-outlook-mcp/compare/v0.17.0...v0.17.1) (2026-12-11)
 
 
