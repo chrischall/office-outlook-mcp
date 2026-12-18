@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createTestHarness, parseToolResult } from '@chrischall/mcp-utils/test';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerMailTools } from '../src/tools/mail.js';
+import { registerSearchTools } from '../src/tools/search.js';
 import { registerCalendarTools } from '../src/tools/calendar.js';
 import { registerWriteTools } from '../src/tools/writes.js';
 import { registerExportTools } from '../src/tools/export.js';
@@ -63,6 +64,15 @@ describe('third-party text is framed as untrusted', () => {
     const tool = (await h.listTools()).find((t) => t.name === name);
     expect(tool?.description).toMatch(/untrusted/i);
     await h.close();
+  });
+
+  it('outlook_search_messages wraps its hits in the envelope', async () => {
+    const h = await createTestHarness((s: McpServer) => registerSearchTools(s, client()));
+    const res = await h.callTool('outlook_search_messages', { query: 'x' });
+    await h.close();
+    const text = (res.content as { type: string; text: string }[])[0].text;
+    expect(parseToolResult<Record<string, unknown>>(res).untrusted_content).toBe(true);
+    expect(text.indexOf('untrusted_content')).toBeLessThan(text.indexOf(INJECTION));
   });
 
   it.each(['outlook_export_messages', 'outlook_export_events'])(

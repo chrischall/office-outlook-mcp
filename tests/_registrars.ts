@@ -6,6 +6,7 @@
  */
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerMailTools } from '../src/tools/mail.js';
+import { registerSearchTools } from '../src/tools/search.js';
 import { registerCalendarTools } from '../src/tools/calendar.js';
 import { registerDirectoryTools } from '../src/tools/directory.js';
 import { registerWriteTools } from '../src/tools/writes.js';
@@ -23,6 +24,7 @@ import type { OutlookClient } from '../src/client.js';
 export function registrars(client: OutlookClient = {} as OutlookClient): ((server: McpServer) => void)[] {
   return [
     (s) => registerMailTools(s, client),
+    (s) => registerSearchTools(s, client),
     (s) => registerCalendarTools(s, client),
     (s) => registerDirectoryTools(s, client),
     (s) => registerWriteTools(s, client),

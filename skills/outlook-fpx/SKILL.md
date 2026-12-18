@@ -69,7 +69,9 @@ outlook_get '/me/calendarview?startDateTime=2026-09-20T00:00:00Z&endDateTime=202
   REST API, *not* Graph — a camelCase Graph snippet silently returns nothing.
 - **Always pass `$select`.** The default projection is ~40 fields per message
   including the full body.
-- **`$search` and `$filter` cannot be combined.**
+- **`$search` and `$filter` cannot be combined.** Nor can `$search` and
+  `$orderby`. For a sender or subject use `$search="from:ann AND subject:budget"`
+  (`$filter` has no `contains`), and filter read state on the rows.
 - **`/me/events` does not expand recurring series** — use `/me/calendarview`
   with a start/end window for "what's on my schedule".
 - **Give `calendarview` full times with a `Z` or offset**, and an end after the

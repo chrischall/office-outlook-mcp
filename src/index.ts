@@ -4,6 +4,7 @@ import { runMcp, loadDotenvSafely } from '@chrischall/mcp-utils';
 import { VERSION } from './version.js';
 import { OutlookClient } from './client.js';
 import { registerMailTools } from './tools/mail.js';
+import { registerSearchTools } from './tools/search.js';
 import { registerCalendarTools } from './tools/calendar.js';
 import { registerDirectoryTools } from './tools/directory.js';
 import { registerWriteTools } from './tools/writes.js';
@@ -52,6 +53,7 @@ await runMcp({
   // Every tool takes only the arguments it declares: an unknown key is named, not dropped.
   tools: [
     registerMailTools,
+    registerSearchTools,
     registerCalendarTools,
     registerDirectoryTools,
     registerWriteTools,

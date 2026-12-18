@@ -57,6 +57,7 @@ async function served(): Promise<Listed[]> {
 const EXPECTED_INTENT: Record<string, string> = {
   outlook_list_folders: 'lookup',
   outlook_list_messages: 'lookup',
+  outlook_search_messages: 'lookup',
   outlook_get_message: 'lookup',
   outlook_list_unread_messages: 'whats-new',
   outlook_list_attachments: 'lookup',

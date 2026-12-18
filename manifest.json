@@ -169,6 +169,10 @@
       "description": "List messages in a folder, newest first"
     },
     {
+      "name": "outlook_search_messages",
+      "description": "Search mail by sender, recipient, subject, text, date or attachments"
+    },
+    {
       "name": "outlook_get_message",
       "description": "Get one message including its body"
     },
