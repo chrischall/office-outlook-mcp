@@ -158,8 +158,10 @@ already on the draft.
 call with `subjectContains`, `organizerOnly`, `excludeAllDay` and `type`
 (`SingleInstance`, `Occurrence`, `Exception`, `SeriesMaster`; the last lists the
 series themselves, with their master ids, that are still running in the
-window). A `nextLink` alone continues a listing (it carries the window and
-filters) and then allows `limit` up to 1000. `outlook_find_meeting_times`
+window). `start` and `end` may be bare days (`2026-10-12`): both are then whole,
+inclusive days in `timeZone`, or the mailbox's zone, so one day is the same date
+twice. A value with a time is sent to Outlook as given. A `nextLink` alone
+continues a listing (it carries the window and filters) and then allows `limit` up to 1000. `outlook_find_meeting_times`
 refuses a window shorter than the meeting, takes `people` as an alias of
 `attendees` (and `outlook_get_schedule` takes `attendees` as an alias of
 `people`), and has `checkSlot` (is exactly 14:35-14:55 free?) and
@@ -594,6 +596,21 @@ including an `outlook_create_folder`, which on its own does not ask.
 - `outlook_list_events` returns times in the **mailbox's own time zone** unless
   `timeZone` overrides it. The API itself defaults to UTC, which silently reads
   as a four-hour error on an Eastern mailbox.
+- Bare days in `outlook_list_events` are not converted to instants, because that
+  needs a Windows-to-IANA zone map this server does not have. It asks Outlook for
+  a slightly wider window (wide enough for any zone) and keeps the events whose
+  own local times overlap the days, reading on (up to 20 pages a call) until
+  `limit` events are found. If 20 pages hold none and more remain, the answer
+  says the days were not reached (an `-- error:` line in the brief view) instead
+  of calling them empty. A `nextLink` normally means another event exists; when
+  looking ahead failed or hit the page cap, the next page can be empty. A page
+  can also hold more than `limit` events: when Outlook will not give a shorter
+  page to resume from, the longer one is returned whole rather than losing
+  events. If the mailbox zone cannot be read, timed events from the neighbouring
+  days are kept too and the answer says so (`dayNote`; a `-- time zone unknown`
+  line in the brief view). `view: "raw"` carries neither note: there, no events
+  beside a `nextLink` means the days were not reached. The days travel in the returned `nextLink`, after a `#`, so pass it
+  back unchanged.
 - Contact phone fields are `MobilePhone1`, not Graph's `MobilePhone`. The v2.0
   Contact type rejects the Graph name with a 400.
 - `outlook_get_attachment` decodes a text-like file up to 5 MB and returns an

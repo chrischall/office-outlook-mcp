@@ -13,6 +13,7 @@ import {
   VIEWS,
 } from '../view.js';
 import { fetchPage, nextLinkParam, plainCollection } from './_paging.js';
+import { daysOfLink, dayWindow, fetchEnd, fetchStart, judgeEvent, judgeSeriesStart, readDays, type Verdict, withDays } from './_dayWindow.js';
 import { mailboxTimeZone } from '../timezone.js';
 
 const EVENT_SELECT =
@@ -70,9 +71,93 @@ function assertFits(start: string, end: string, minutes: number): void {
   }
 }
 
+/** Most pages one call reads to fill `limit` from a window of days. */
+const MAX_DAY_PAGES = 20;
+/**
+ * Fewest rows asked for while filling a window of days. The fetch starts up to
+ * a day early, so pages of a small `limit` would crawl through the day before.
+ */
+const MIN_DAY_PAGE = 50;
+
+const NOT_REACHED = 'the days asked for were not reached yet, so this does not mean they are empty';
+
+const UNSURE_DAY_NOTE =
+  "Some event times did not come back in the calendar's own time zone, so events just outside the days asked for may be included. Check each event's TimeZone, or pass `timeZone`.";
+
+const UNSURE_DAY_BRIEF = 'time zone unknown: events just outside the days asked for may be included';
+
+/** `$top` in a link, which Outlook may write percent-encoded. */
+const TOP = /([?&])(?:\$|%24)top=(\d+)/i;
+
 /** The event list with a `$top` forced onto a nextLink, for paging in bigger bites. */
 function withTop(link: string, top: number): string {
-  return /([?&])\$top=\d+/i.test(link) ? link.replace(/([?&])\$top=\d+/i, `$1$top=${top}`) : `${link}${link.includes('?') ? '&' : '?'}$top=${top}`;
+  return TOP.test(link) ? link.replace(TOP, `$1$$top=${top}`) : `${link}${link.includes('?') ? '&' : '?'}$top=${top}`;
+}
+
+interface EventPage {
+  value?: OutlookEvent[];
+  '@odata.nextLink'?: string;
+}
+
+/**
+ * Fill `limit` events from a window of days, whose fetch also returns
+ * the neighbouring days. `read(url, top)` gets a raw page (the first when
+ * `url` is undefined); `keep` drops the rows outside the window.
+ *
+ * Pages are read larger than needed. One that holds more than is wanted is
+ * asked for again, cut at the row that fills the limit, so the link returned
+ * is Outlook's own and resumes exactly there. A full answer looks ahead, so a
+ * link is returned only when another event in the days exists, or when that
+ * could not be learned.
+ *
+ * `limit` can be exceeded, by the rest of one page, when that shorter re-read
+ * fails or carries no link: going over is safer than losing events.
+ */
+async function fillDays(
+  read: (url: string | undefined, top: number) => Promise<EventPage>,
+  keep: (e: OutlookEvent) => boolean,
+  url: string | undefined,
+  limit: number,
+): Promise<EventPage> {
+  const rows: OutlookEvent[] = [];
+  let envelope: EventPage | undefined;
+  let next = url;
+  for (let n = 0; n < MAX_DAY_PAGES; n++) {
+    const want = limit - rows.length;
+    let page: EventPage;
+    try {
+      page = await read(next, Math.max(want, MIN_DAY_PAGE));
+    } catch (e) {
+      // Only looking ahead: the answer is complete, so keep it and its link.
+      if (want === 0) break;
+      throw e;
+    }
+    if (!Array.isArray(page?.value)) {
+      if (envelope === undefined) return page;
+      break;
+    }
+    envelope ??= page;
+    let kept = page.value.filter(keep);
+    if (kept.length > want) {
+      if (want === 0) break;
+      const cut = page.value.indexOf(kept[want - 1]) + 1;
+      // With no shorter page, or no link on it to resume from, the long page
+      // already in hand is returned whole: over `limit`, but nothing is lost.
+      const shorter = await read(next, cut).catch(() => undefined);
+      if (shorter?.['@odata.nextLink'] && Array.isArray(shorter.value)) {
+        page = shorter;
+        kept = shorter.value.filter(keep);
+      }
+      rows.push(...kept);
+      next = page['@odata.nextLink'];
+      break;
+    }
+    rows.push(...kept);
+    next = page['@odata.nextLink'];
+    if (!next) break;
+  }
+  const { '@odata.nextLink': _link, ...rest } = envelope as EventPage;
+  return { ...rest, value: rows, ...(next ? { '@odata.nextLink': withTop(next, limit) } : {}) };
 }
 
 /** Whether a series master's range still reaches into [start, end]. Unparseable dates keep the series. */
@@ -233,7 +318,7 @@ export function registerCalendarTools(server: McpServer, client: OutlookClient):
     'outlook_list_events',
     {
       description:
-        'List calendar events in a date window. This uses the calendar VIEW, which expands recurring series into their individual occurrences — the right tool for "what is on my schedule". Times are returned in `timeZone` when given. Every event carries `Type`, `SeriesMasterId` (on an occurrence: its series\' id) and, on a series master, `Recurrence` in words. To find recurring meetings, filter server-side in ONE call: `subjectContains`, `organizerOnly`, `excludeAllDay` and `type` (SingleInstance, Occurrence, Exception or SeriesMaster). `type: "SeriesMaster"` lists the series themselves (their own ids and recurrence, one row per series) that are still running in the window; the window then only selects which series are active. Paging: pass a previous `nextLink` ALONE (the link carries the window and filters; a `type: "SeriesMaster"` page also needs the same `start` and `end`); `limit` may then go up to 1000 (first page: max 200). view:"raw" returns Outlook\'s records as-is and uncapped; the list carries no Attendees in any view — outlook_get_event returns them.' +
+        'List calendar events in a date window. This uses the calendar VIEW, which expands recurring series into their individual occurrences — the right tool for "what is on my schedule". Times are returned in `timeZone` when given. Every event carries `Type`, `SeriesMasterId` (on an occurrence: its series\' id) and, on a series master, `Recurrence` in words. To find recurring meetings, filter server-side in ONE call: `subjectContains`, `organizerOnly`, `excludeAllDay` and `type` (SingleInstance, Occurrence, Exception or SeriesMaster). `type: "SeriesMaster"` lists the series themselves (their own ids and recurrence, one row per series) that are still running in the window; the window then only selects which series are active. `start` and `end` may be bare days (YYYY-MM-DD): both are then INCLUSIVE whole days in `timeZone` (default: the mailbox zone), so one day is the same date twice; an event that overlaps them is returned. Paging: pass a previous `nextLink` ALONE and unchanged (the link carries the window, and for bare days their time zone; a `type: "SeriesMaster"` page also needs the same `start`, `end` and `timeZone`); `limit` may then go up to 1000 (first page: max 200). view:"raw" returns Outlook\'s records as-is and uncapped; the list carries no Attendees in any view — outlook_get_event returns them.' +
         ' ' + UNTRUSTED_DESCRIPTION_SUFFIX,
       annotations: { readOnlyHint: true, openWorldHint: true },
       _meta: workMeta('whats-on', { canonical: true, when: { start: 'start', end: 'end' }, aliases: ['calendar', 'meetings', 'schedule', 'agenda', 'appointments', 'work calendar'] }),
@@ -243,13 +328,13 @@ export function registerCalendarTools(server: McpServer, client: OutlookClient):
           .string()
           .min(1)
           .optional()
-          .describe('Window start, ISO 8601 (e.g. 2026-09-20T00:00:00Z). Required unless `nextLink` is given.'),
-        end: z.string().min(1).optional().describe('Window end, ISO 8601. Required unless `nextLink` is given.'),
+          .describe('Window start: a day (2026-09-20, from its first minute) or an ISO 8601 time (2026-09-20T00:00:00Z). Required unless `nextLink` is given.'),
+        end: z.string().min(1).optional().describe('Window end: a day (2026-09-20, INCLUSIVE, to its last minute) or an ISO 8601 time. Required unless `nextLink` is given.'),
         timeZone: z
           .string()
           .optional()
           .describe(
-            'Windows time-zone name for the returned times, e.g. "Eastern Standard Time". NOT an IANA name like America/New_York.',
+            'Windows time-zone name for the returned times and for bare-day `start`/`end`, e.g. "Eastern Standard Time" (default: the mailbox zone). NOT an IANA name like America/New_York.',
           ),
         subjectContains: z.string().min(1).optional().describe('Only events whose subject contains this text (case-insensitive)'),
         organizerOnly: z.boolean().optional().describe('Only events you organize'),
@@ -289,8 +374,16 @@ export function registerCalendarTools(server: McpServer, client: OutlookClient):
           hint: 'Pass the same `start` and `end` with the `nextLink`.',
         });
       }
-      const zone = timeZone ?? (await mailboxTimeZone(client));
       const masters = type === 'SeriesMaster' || pagingMasters;
+      const link = nextLink !== undefined ? readDays(nextLink) : undefined;
+      // The days a link carries were judged in its zone, so its later pages are too.
+      const zone = (masters ? undefined : link?.days?.zone) ?? timeZone ?? (await mailboxTimeZone(client));
+      const days =
+        link !== undefined && !masters
+          ? link.days
+            ? { ...link.days, zone }
+            : daysOfLink(link.url, start, end, zone)
+          : dayWindow(start, end, zone);
       const filter = [
         subjectContains !== undefined ? `contains(Subject,${odataString(subjectContains)})` : '',
         organizerOnly ? 'IsOrganizer eq true' : '',
@@ -301,38 +394,59 @@ export function registerCalendarTools(server: McpServer, client: OutlookClient):
       const query = masters
         ? { ...select, ...(filter.length ? { $filter: filter.join(' and ') } : {}) }
         : {
-            startDateTime: start,
-            endDateTime: end,
+            startDateTime: days?.from !== undefined ? fetchStart(days.from) : start,
+            endDateTime: days?.through !== undefined ? fetchEnd(days.through) : end,
             ...select,
             $orderby: 'Start/DateTime',
             ...(filter.length ? { $filter: filter.join(' and ') } : {}),
           };
-      const data = await fetchPage<{ value?: OutlookEvent[]; '@odata.nextLink'?: string }>(
-        client,
-        nextLink !== undefined && limit !== undefined ? withTop(nextLink, limit) : nextLink,
-        masters ? '/me/events' : '/me/calendarview',
-        { query, ...(zone ? { prefer: `outlook.timezone="${zone}"` } : {}) },
-      );
+      const needle = subjectContains?.toLowerCase();
+      const verdict = (e: OutlookEvent): Verdict =>
+        days === undefined ? 'in' : masters ? judgeSeriesStart(e, days) : judgeEvent(e, days);
       // Belt and braces: whatever Outlook did not filter is filtered here, still before any projection.
-      if (Array.isArray(data?.value)) {
-        const needle = subjectContains?.toLowerCase();
-        data.value = data.value.filter(
-          (e) =>
-            (needle === undefined || (e.Subject ?? '').toLowerCase().includes(needle)) &&
-            (!organizerOnly || e.IsOrganizer !== false) &&
-            (!excludeAllDay || e.IsAllDay !== true) &&
-            (type === undefined || e.Type === undefined || e.Type === type) &&
-            (!masters || seriesActiveIn(e, start, end)),
+      const keep = (e: OutlookEvent): boolean =>
+        (needle === undefined || (e.Subject ?? '').toLowerCase().includes(needle)) &&
+        (!organizerOnly || e.IsOrganizer !== false) &&
+        (!excludeAllDay || e.IsAllDay !== true) &&
+        (type === undefined || e.Type === undefined || e.Type === type) &&
+        (!masters || seriesActiveIn(e, start, days?.through !== undefined ? undefined : end)) &&
+        verdict(e) !== 'out';
+      const read = (url: string | undefined, top?: number) =>
+        fetchPage<EventPage>(
+          client,
+          url !== undefined && top !== undefined ? withTop(url, top) : url,
+          masters ? '/me/events' : '/me/calendarview',
+          {
+            query: top !== undefined ? { ...query, $top: top } : query,
+            ...(zone ? { prefer: `outlook.timezone="${zone}"` } : {}),
+          },
         );
+      let data: EventPage;
+      if (days !== undefined && !masters) {
+        const linkTop = TOP.exec(link?.url ?? '')?.[2];
+        data = await fillDays(read, keep, link?.url, limit ?? (Number(linkTop) || 50));
+        if (data?.['@odata.nextLink']) data['@odata.nextLink'] = withDays(data['@odata.nextLink'], days);
+      } else {
+        data = await read(link?.url, limit);
+        if (Array.isArray(data?.value)) data.value = data.value.filter(keep);
       }
+      const shown = Array.isArray(data?.value) ? data.value : [];
+      const unsure = shown.some((e) => verdict(e) === 'unsure');
+      const notReached = days !== undefined && !masters && shown.length === 0 && Boolean(data?.['@odata.nextLink']);
       if (view === 'brief') {
-        return briefResult((data?.value ?? []).map(briefEvent), { more: Boolean(data?.['@odata.nextLink']), whoWrote: MAILBOX_WRITERS });
+        return briefResult(shown.map(briefEvent), {
+          ...(unsure ? { header: [UNSURE_DAY_BRIEF] } : {}),
+          // An error note, because it is what keeps `-- none` from being printed.
+          ...(notReached ? { errors: [NOT_REACHED] } : {}),
+          more: Boolean(data?.['@odata.nextLink']),
+          whoWrote: MAILBOX_WRITERS,
+        });
       }
       const v = resolveView(view, VIEWS);
       if (v === 'raw') return mailboxUntrusted(data);
-      return mailboxUntrusted(
-        projectCollection(data, v === 'full' ? fullEvent : compactEvent, 'event'),
-      );
+      const listing = projectCollection(data, v === 'full' ? fullEvent : compactEvent, 'event');
+      const dayNote = notReached ? `Follow nextLink: ${NOT_REACHED}.` : unsure ? UNSURE_DAY_NOTE : undefined;
+      return mailboxUntrusted(dayNote !== undefined ? { ...listing, dayNote } : listing);
     },
   );
 
