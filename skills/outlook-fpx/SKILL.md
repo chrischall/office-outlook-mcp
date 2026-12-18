@@ -101,12 +101,15 @@ leading `\`). `brief` is additive: on
 new optional `view` whose only value is `brief`:
 
 - **what's new** → `outlook_list_unread_messages` (unread mail in the inbox,
-  newest first; status `unread` or the meeting-message kind).
+  newest first; status `unread` or the meeting-message kind). It takes no
+  date range: it answers with what is unread now, whatever day is asked about.
 - **what's on** → `outlook_list_events`, with the asked range filled into
   `start`/`end` (status `cancelled` or your response). Bare days
   (`YYYY-MM-DD`) are whole and inclusive in the mailbox's zone; for one day give
   the same date twice.
-- **what's due** → `outlook_list_tasks` (status the task's own).
+- **what's due** → `outlook_list_tasks`, with the asked range filled into
+  `start`/`end` (`YYYY-MM-DD`, both included, by due date; status the task's
+  own). Notes count the open tasks left out: due before `start`, or undated.
 
 None takes a subject: one signed-in mailbox, nothing to fan out over. A
 compound ask — "what's on my calendar tomorrow, and anything new at work?" —

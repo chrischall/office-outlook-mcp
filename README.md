@@ -309,6 +309,17 @@ fetches no message body or invite and carries no `nextLink`/`next_from`, so
 when Outlook has another page the last line is the note `-- more` (a line
 starting `-- ` is a note, not an item) — call again without `view: "brief"`
 to get the link and follow it.
+
+`outlook_list_tasks` takes an optional due-date range: `start` and `end`, both
+`YYYY-MM-DD`, both included, either one alone. It then reads every page (up to
+5,000 tasks) and answers only the tasks due in the range, soonest first, and
+says what it left out: `-- N open due before <start>, not listed` (so overdue
+work is not hidden), `-- N open with no due date, not listed`, and
+`-- N of M shown` when `limit` (default 50) cut the answer. The other views
+carry the same as `openBeforeStart`, `openUndated` and `total`. With no dates
+it lists tasks a page at a time, as before. `outlook_list_unread_messages`
+takes no such range on purpose: it answers with the mail that is unread now.
+
 Mutating tools **write nothing** until you confirm (bar the cases above)
 — see [Confirmations](#confirmations). The preview shows exactly what would be sent
 (action, method, path and body). (`outlook_create_event` first reads the

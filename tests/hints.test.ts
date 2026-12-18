@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 afterEach(() => {
   vi.unstubAllEnvs();
 });
-import { createTestHarness, expectMintHintContract, listRegisteredTools, mintHintReport } from '@chrischall/mcp-utils/test';
+import { createTestHarness, expectCanonicalReadContract, expectMintHintContract, listRegisteredTools, mintHintReport } from '@chrischall/mcp-utils/test';
 import { registrars } from './_registrars.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerMailTools } from '../src/tools/mail.js';
@@ -128,16 +128,23 @@ describe('_meta.mint on tools/list', () => {
     ]);
   });
 
-  it('every canonical read accepts view: brief; only the calendar takes a range; none names a subject', async () => {
+  it('records whether each canonical read is ranged or standing', async () => {
     const tools = await served();
+    expectCanonicalReadContract(tools, {
+      // The calendar window, both ends already arguments of the tool.
+      outlook_list_events: 'ranged',
+      // By due date; undated and earlier open tasks are counted in notes.
+      outlook_list_tasks: 'ranged',
+      // "What's new" is the unread mail there is now, whatever day is asked about.
+      outlook_list_unread_messages: 'standing',
+    });
+    const mint = (name: string) => tools.find((t) => t.name === name)?._meta?.mint;
+    expect(mint('outlook_list_events')?.when).toEqual({ start: 'start', end: 'end' });
+    expect(mint('outlook_list_tasks')?.when).toEqual({ start: 'start', end: 'end' });
+    // One mailbox: there is no listable set of subjects to fan out over.
     for (const t of tools.filter((x) => x._meta?.mint?.canonical === true)) {
-      expect(t.inputSchema.properties?.view?.enum, t.name).toContain('brief');
-      // One mailbox: there is no listable set of subjects to fan out over.
       expect(t._meta!.mint, t.name).not.toHaveProperty('subject');
     }
-    expect(tools.find((t) => t.name === 'outlook_list_events')?._meta?.mint?.when).toEqual({ start: 'start', end: 'end' });
-    expect(tools.find((t) => t.name === 'outlook_list_unread_messages')?._meta?.mint).not.toHaveProperty('when');
-    expect(tools.find((t) => t.name === 'outlook_list_tasks')?._meta?.mint).not.toHaveProperty('when');
   });
 });
 

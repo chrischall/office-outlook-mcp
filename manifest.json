@@ -226,7 +226,7 @@
     },
     {
       "name": "outlook_list_tasks",
-      "description": "List Outlook tasks"
+      "description": "List Outlook tasks, optionally only those due in a date range"
     },
     {
       "name": "outlook_send_message",
