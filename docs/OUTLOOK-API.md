@@ -99,6 +99,14 @@ Both verified live:
 
 Multiple values combine in one comma-separated header; confirmed working.
 
+**Not verified here:** how `calendarview` reads a `startDateTime`/`endDateTime`
+with no offset. Microsoft documents it as UTC for Graph, whatever `Prefer`
+says. Send `Z` or an offset to avoid the question; `outlook_list_events` does
+for bare days, and passes a value that has a time through as given.
+
+**Not verified here either:** that all-day events print as midnights in whatever
+zone `Prefer` asks for.
+
 ---
 
 ## Scheduling assistant (read-only POSTs)

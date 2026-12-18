@@ -72,6 +72,9 @@ outlook_get '/me/calendarview?startDateTime=2026-09-20T00:00:00Z&endDateTime=202
 - **`$search` and `$filter` cannot be combined.**
 - **`/me/events` does not expand recurring series** — use `/me/calendarview`
   with a start/end window for "what's on my schedule".
+- **Give `calendarview` full times with a `Z` or offset**, and an end after the
+  last day. A bare date is probably read as midnight, making `start` = `end` an
+  empty window (not verified against this API).
 - **`Prefer: outlook.timezone` takes Windows zone names** (`Eastern Standard
   Time`), not IANA (`America/New_York`).
 - **`@odata.nextLink` is an absolute URL** — pass it to `curl -K ~/.outlook-fpx/curlrc`
@@ -100,7 +103,9 @@ new optional `view` whose only value is `brief`:
 - **what's new** → `outlook_list_unread_messages` (unread mail in the inbox,
   newest first; status `unread` or the meeting-message kind).
 - **what's on** → `outlook_list_events`, with the asked range filled into
-  `start`/`end` (status `cancelled` or your response).
+  `start`/`end` (status `cancelled` or your response). Bare days
+  (`YYYY-MM-DD`) are whole and inclusive in the mailbox's zone; for one day give
+  the same date twice.
 - **what's due** → `outlook_list_tasks` (status the task's own).
 
 None takes a subject: one signed-in mailbox, nothing to fan out over. A
