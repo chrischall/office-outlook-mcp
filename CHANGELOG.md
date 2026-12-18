@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.18.0...v0.19.0) (2026-12-18)
+
+
+### Features
+
+* **search:** find mail by sender, subject, text or date with outlook_search_messages ([#174](https://github.com/chrischall/office-outlook-mcp/issues/174)) ([dde756c](https://github.com/chrischall/office-outlook-mcp/commit/dde756c1175327aada4ad0ac85620df76a63c79e))
+
 ## [0.18.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.17.1...v0.18.0) (2026-12-18)
 
 
