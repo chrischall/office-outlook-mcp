@@ -122,6 +122,7 @@ Everything is optional — with nothing set, the server captures from the browse
 ## Tools
 
 **Read** — `outlook_list_folders`, `outlook_list_messages`,
+`outlook_search_messages`,
 `outlook_get_message`, `outlook_list_unread_messages`, `outlook_list_attachments`,
 `outlook_get_attachment`, `outlook_list_events`, `outlook_get_event`,
 `outlook_list_calendars`, `outlook_find_meeting_times`,
@@ -327,7 +328,7 @@ mailbox time zone, so its preview can name the zone it would book in; that is
 the one read a preview makes.)
 
 Mail and event text is written by other people, so `outlook_list_messages`,
-`outlook_get_message`, `outlook_list_unread_messages`, `outlook_get_attachment`,
+`outlook_search_messages`, `outlook_get_message`, `outlook_list_unread_messages`, `outlook_get_attachment`,
 `outlook_list_events`, `outlook_get_event`, `outlook_find_meeting_times`,
 `outlook_get_schedule`, `outlook_export_messages`, `outlook_export_events` and
 `outlook_ask_copilot` wrap every result (all views) in an untrusted-content
@@ -425,6 +426,32 @@ keep polling with the last `next_from` to pick up new mail (an empty page
 returns the same position). Messages that share a timestamp are never skipped
 or repeated across pages, and marking mail read between pages loses nothing.
 `from` cannot be combined with `nextLink`, `sinceHours`, `search` or `skip`.
+
+## Searching mail
+
+`outlook_search_messages` finds mail by `from`, `to`, `subject`, `since`,
+`until`, `hasAttachments` and a free `query`, in the whole mailbox or one
+`folder` (not its subfolders). The conditions are ANDed. Each hit has `id`,
+`time`, `sender`, `senderEmail`, `subject`, `preview` and `webUrl`.
+
+- **`query`** takes words, `"quoted phrases"`, `AND` / `OR` / `NOT`,
+  parentheses and KQL operators such as `from:`, `to:`, `subject:`,
+  `hasattachment:true` and `received>=2026-10-01`. An unknown operator is an
+  error, because Outlook would silently search for it as text. Links and times
+  (`https://…`, `10:30`) are recognised as text; put anything else that holds a
+  colon or `=` in double quotes.
+- **Dates.** A bare `until` day is included whole. Days, and times with no zone,
+  are read in `MCP_USER_TZ`, or the host's zone when that is unset; `searched`
+  in the result shows the exact window and the zone.
+- **`unreadOnly`** works with `since`, `until`, `hasAttachments` and a whole
+  `from` address. Outlook's text search cannot be combined with it, so the tool
+  refuses it beside `query`, `to`, `subject` or a partial `from`.
+- **Order and paging.** Newest first; pass `nextLink` back on its own for more.
+  `sort: "relevance"` reads up to 500 results and returns the best `limit`,
+  ranked by this server (the words in the subject, then the sender, then the
+  preview), because Outlook orders a search only by date.
+- Microsoft documents a limit of 250 results for one text search, so narrow a
+  broad one by date.
 
 ## Bulk export
 
@@ -601,7 +628,7 @@ including an `outlook_create_folder`, which on its own does not ask.
 - `outlook_list_events` uses the calendar *view*, which expands recurring
   series. `/me/events` does not, which is why it is not exposed as-is.
 - Time zones are **Windows** names (`Eastern Standard Time`), not IANA.
-- `search` and `unreadOnly` cannot be combined; the API rejects `$search`
+- In `outlook_list_messages`, `search` and `unreadOnly` cannot be combined; the API rejects `$search`
   alongside `$filter`, so the tool refuses before making a doomed request.
 - Moving a message assigns it a **new id**.
 - `outlook_list_events` returns times in the **mailbox's own time zone** unless

@@ -76,7 +76,7 @@ interface Row {
 }
 
 /** An OData string literal: single-quoted, with any `'` doubled. */
-function odataString(value: string): string {
+export function odataString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 

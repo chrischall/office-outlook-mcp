@@ -24,7 +24,7 @@ describe('tool annotations', () => {
   });
 
   it('covers the full surface (guards against a registrar being dropped here)', () => {
-    expect(Object.keys(registeredAnnotations())).toHaveLength(45);
+    expect(Object.keys(registeredAnnotations())).toHaveLength(46);
   });
 
   it('follows the list/get naming rule: the renamed tools have no aliases', () => {

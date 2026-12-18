@@ -86,6 +86,25 @@ Query options verified: `$top`, `$skip`, `$select`, `$filter`, `$orderby`,
 
 Paging: `@odata.nextLink` is an **absolute URL** on the same origin.
 
+### `$search` in `outlook_search_messages` (composed queries NOT yet exercised live)
+
+Only a plain quoted phrase in `$search`, mailbox-wide and per folder, was run
+live. The rest is from Microsoft's documentation, or assumed:
+
+| behaviour | source |
+| --- | --- |
+| `$search` rejects `$filter` and `$orderby`; results come by date sent; at most 250; `from:`, `to:`, `cc:`, `bcc:`, `subject:`, `body:`, `participants:`, `sender:`, `attachment:`, `category:`, `has:`, `received:MM/DD/YYYY` | archived Outlook REST v2.0 reference |
+| `$filter` covers `From`, `ReceivedDateTime`, `HasAttachments` and `IsRead`, and has no `contains` / `startswith` | archived Outlook REST v2.0 reference |
+| `hasattachment:`, `importance:`, `kind:`, `recipients:`, `sent:`, `size:` | Microsoft Graph's `$search` page; assumed to hold here |
+| `AND` / `OR` / `NOT`, parentheses, `received>=YYYY-MM-DD`, ranges `a..b`, no space after the colon | Microsoft's KQL reference; assumed to hold here (the v2.0 reference calls the syntax AQS) |
+| a phrase inside `$search="…"` written `\"…\"` | community answers for Graph; assumed |
+| `$skip` with `$search` | reported as refused on Graph, so it is never sent; `@odata.nextLink` is followed instead |
+| `$filter` on `From` and dates across the whole mailbox (`/me/messages`) | each verified or used per folder; the combination is assumed |
+
+No relevance order is documented for this API. How Outlook places a day's
+boundary in `received>=` is not either, so the tool asks for a day more on each
+side and applies the exact window to each hit's `ReceivedDateTime`.
+
 ### `Prefer` headers
 
 Both verified live:
