@@ -22,7 +22,7 @@ import {
 import { isCredentialFailure, type OutlookClient } from '../client.js';
 import { workMeta } from './_hints.js';
 import { mailboxTimeZone } from '../timezone.js';
-import { cappedRecipients, MAX_RECIPIENTS } from '../view.js';
+import { cappedRecipients } from '../view.js';
 import {
   EVENT_EXPAND,
   isMeetingMessage,
@@ -30,6 +30,7 @@ import {
   resolvedEvent,
   type InviteEvent,
 } from './_invite.js';
+import { everyone, mailFields } from './_mailPreview.js';
 import { mailboxUntrusted, UNTRUSTED_DESCRIPTION_SUFFIX } from './_untrusted.js';
 import {
   buildRecurrence,
@@ -485,7 +486,8 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         tool: 'outlook_send_message',
         action: 'mail.send',
         message: 'Review and confirm this email before it is sent:',
-        summary: `Send mail "${subject}" to ${recipients || '(no recipients)'}`,
+        summary: `Send mail to ${everyone({ to, cc, bcc })}: "${subject}"`,
+        preview: mailFields({ to, cc, bcc }, subject),
         // One signed-in mailbox per server process.
         account: undefined,
         request: { method: 'POST', path: '/me/sendmail', body: payload },
@@ -521,12 +523,13 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       ...(a.bcc?.length ? { BccRecipients: toRecipients(a.bcc) } : {}),
       ...(a.saveToSentItems === false ? { SingleValueExtendedProperties: [DELETE_AFTER_SUBMIT] } : {}),
     };
+    const who = everyone(a);
     const recipients = [...(a.to ?? []), ...(a.cc ?? []), ...(a.bcc ?? [])].join(', ');
     const gate = await confirmWrite(ctx, {
       tool: 'outlook_send_message',
       action: 'mail.send',
       message: 'Review and confirm this email and its attachments before it is sent:',
-      summary: `Send mail "${a.subject}" to ${recipients || '(no recipients)'}${attachmentSummary(files)}`,
+      summary: `Send mail to ${who}: "${a.subject}"${attachmentSummary(files)}`,
       account: undefined,
       // Draft → attach → send; the token binds each file's SHA-256, so a file
       // that changes before the confirmed call no longer matches it.
@@ -535,7 +538,7 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
         path: '/me/messages',
         body: { Message: message, SaveToSentItems: a.saveToSentItems !== false, Attachments: attachmentBinding(files) },
       },
-      preview: { attachments: attachmentPreview(files, `email "${a.subject}" to ${recipients || '(no recipients)'}`) },
+      preview: { ...mailFields(a, a.subject), attachments: attachmentPreview(files, `email "${a.subject}" to ${who}`) },
       confirmToken: a.confirmToken,
     });
     if (gate) return gate;
@@ -1734,23 +1737,15 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
       const subject = `${prefix}${orig?.Subject ?? ''}`;
       const path = `${base}/${send}`;
       const payload = { Comment: comment, ...forwardTo };
-      const everyone = [
-        ...recipients.to,
-        ...recipients.cc.map((c) => `cc ${c}`),
-        ...bccList.map((b) => `bcc ${b}`),
-      ];
-      const who =
-        everyone.length > MAX_RECIPIENTS
-          ? `${everyone.slice(0, MAX_RECIPIENTS).join(', ')} and ${(everyone.length - MAX_RECIPIENTS).toLocaleString('en-US')} more`
-          : everyone.join(', ');
+      const people = { ...recipients, bcc: bccList };
+      const who = everyone(people);
       const gate = await confirmWrite(ctx, {
         tool: 'outlook_reply',
         action: `mail.${send}`,
         message: 'Review and confirm this email before it is sent:',
         summary:
-          `${mode === 'forward' ? 'Forward' : mode === 'replyAll' ? 'Reply all' : 'Reply'} "${subject}"` +
-          ` to ${who || '(no recipients)'}${mode === 'replyAll' ? ' (Outlook leaves out your own address)' : ''}` +
-          `, with comment: "${comment}"${attachmentSummary(files)}`,
+          `${mode === 'forward' ? 'Forward' : mode === 'replyAll' ? 'Reply all' : 'Reply'} to ${who}` +
+          `${mode === 'replyAll' ? ' (Outlook leaves out your own address)' : ''}: "${subject}"${attachmentSummary(files)}`,
         // One signed-in mailbox per server process.
         account: undefined,
         target: messageId,
@@ -1770,7 +1765,11 @@ export function registerWriteTools(server: McpServer, client: OutlookClient, att
               },
             }
           : { method: 'POST', path, body: payload },
-        ...(files.length ? { preview: { attachments: attachmentPreview(files, `${mode} "${subject}" to ${who || '(no recipients)'}`) } } : {}),
+        preview: {
+          ...mailFields(people, subject),
+          comment,
+          ...(files.length ? { attachments: attachmentPreview(files, `${mode} "${subject}" to ${who}`) } : {}),
+        },
         confirmToken,
       });
       if (gate) return gate;

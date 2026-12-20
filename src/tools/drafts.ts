@@ -13,6 +13,7 @@ import {
 } from '@chrischall/mcp-utils';
 import { isCredentialFailure, type OutlookClient } from '../client.js';
 import { workMeta } from './_hints.js';
+import { everyone, mailFields } from './_mailPreview.js';
 import { readBack, unverified } from './rules.js';
 import { messagePath, recipientList, TIMEOUT_SENTENCE, toRecipients, writeOrUnknown } from './writes.js';
 import { tableParam } from './_table.js';
@@ -383,6 +384,7 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
       const current = await readDraft(client, id);
       const view = shown(current);
       const recipients = [...view.To, ...view.Cc, ...view.Bcc];
+      const people = { to: view.To, cc: view.Cc, bcc: view.Bcc };
       if (recipients.length === 0) {
         throw new McpToolError(`Draft "${current.Subject ?? id}" has no recipients, so there is no one to send it to.`, {
           hint: 'Add To, Cc or Bcc recipients with outlook_update_draft, then send it.',
@@ -410,8 +412,9 @@ export function registerDraftTools(server: McpServer, client: OutlookClient, opt
         action: 'mail.send_draft',
         message: 'Review and confirm this email before it is sent:',
         summary:
-          `Send draft "${current.Subject ?? ''}" to ${recipients.join(', ')}` +
+          `Send draft to ${everyone(people)}: "${current.Subject ?? ''}"` +
           (unlisted ? ' (could not list its attachments; any it has will be sent)' : ''),
+        preview: mailFields(people, current.Subject ?? ''),
         account: undefined,
         target: id,
         request: { method: 'POST', path },
