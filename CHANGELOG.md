@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.1](https://github.com/chrischall/office-outlook-mcp/compare/v0.19.0...v0.19.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** bump the production-dependencies group with 2 updates ([#176](https://github.com/chrischall/office-outlook-mcp/issues/176)) ([be3c7d1](https://github.com/chrischall/office-outlook-mcp/commit/be3c7d16dc83d9ffa68e070b15d0a1ef4c3fbaeb))
+* **mail:** confirmations show the recipients and subject as their own fields ([#178](https://github.com/chrischall/office-outlook-mcp/issues/178)) ([8020d24](https://github.com/chrischall/office-outlook-mcp/commit/8020d24166b1f7695e23b9c62b79a3c46d304711))
+
 ## [0.19.0](https://github.com/chrischall/office-outlook-mcp/compare/v0.18.0...v0.19.0) (2026-12-18)
 
 
