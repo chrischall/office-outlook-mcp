@@ -27,11 +27,11 @@ does not re-capture.
 npm i -g @chrischall/office-outlook-mcp
 ```
 
-Requires the **ContextMint Bridge** browser extension. It is listed as
-**ContextMint Bridge** in the Chrome Web Store and, for Safari, the App Store;
-a build from
+Requires the **ContextMint Bridge** browser extension. It will be listed as
+**ContextMint Bridge** in the Chrome Web Store and, for Safari, the App Store,
+but neither listing is public yet; until then, load a build from
 [its releases](https://github.com/nullnet-app/contextmint-bridge/releases)
-loaded unpacked is the fallback.
+unpacked (the bridge repo's README has the Safari steps).
 
 ContextMint Bridge is the fetchproxy browser extension under its new name, from
 the same maintainer. Its source is public at
