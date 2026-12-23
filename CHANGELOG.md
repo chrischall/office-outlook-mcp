@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.2](https://github.com/chrischall/office-outlook-mcp/compare/v0.19.1...v0.19.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** bump @chrischall/mcp-utils to 3.17.1 ([#184](https://github.com/chrischall/office-outlook-mcp/issues/184)) ([6ec67fe](https://github.com/chrischall/office-outlook-mcp/commit/6ec67febf6538e10aec62116c4faf17197ad854c))
+* **deps:** bump the MCP SDK to 2.6.0 ([#185](https://github.com/chrischall/office-outlook-mcp/issues/185)) ([b8ba5cd](https://github.com/chrischall/office-outlook-mcp/commit/b8ba5cd2dc256d84b5271b645ec91d2f7283a1c1))
+
+
+### Documentation
+
+* **readme:** say the ContextMint Bridge store listings aren't public yet ([#182](https://github.com/chrischall/office-outlook-mcp/issues/182)) ([8e37210](https://github.com/chrischall/office-outlook-mcp/commit/8e372100ed8e35e03e846a8aacd1ab644f83b7d5))
+
 ## [0.19.1](https://github.com/chrischall/office-outlook-mcp/compare/v0.19.0...v0.19.1) (2026-12-20)
 
 
