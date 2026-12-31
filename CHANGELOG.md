@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.4](https://github.com/chrischall/office-outlook-mcp/compare/v0.19.3...v0.19.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** patch the unzipper security advisory ([#190](https://github.com/chrischall/office-outlook-mcp/issues/190)) ([6adabc0](https://github.com/chrischall/office-outlook-mcp/commit/6adabc075454644696e28350fa81cd1fd4e83ad5))
+
 ## [0.19.3](https://github.com/chrischall/office-outlook-mcp/compare/v0.19.2...v0.19.3) (2026-12-31)
 
 
