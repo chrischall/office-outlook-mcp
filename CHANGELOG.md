@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.3](https://github.com/chrischall/office-outlook-mcp/compare/v0.19.2...v0.19.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump @chrischall/mcp-utils to 3.17.2 and fetchproxy to 3.10.1 ([#189](https://github.com/chrischall/office-outlook-mcp/issues/189)) ([c7a00c1](https://github.com/chrischall/office-outlook-mcp/commit/c7a00c1b30ced422162928548a22f1b8a9901878))
+* **deps:** bump the production-dependencies group with 3 updates ([#187](https://github.com/chrischall/office-outlook-mcp/issues/187)) ([810bdce](https://github.com/chrischall/office-outlook-mcp/commit/810bdce535218dea0ee5258fc37d6846a81a30e6))
+
 ## [0.19.2](https://github.com/chrischall/office-outlook-mcp/compare/v0.19.1...v0.19.2) (2026-12-23)
 
 
